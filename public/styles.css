@@ -178,6 +178,41 @@ button:disabled {
   font-weight: 700;
 }
 
+.feedback-section {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 18px 20px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+
+.feedback-section h2 {
+  margin: 0 0 5px;
+  color: var(--ink);
+  font-size: 18px;
+}
+
+.feedback-section p {
+  margin: 0;
+  color: var(--muted);
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.feedback-link {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
 .release-dialog {
   width: min(480px, calc(100% - 28px));
   max-height: calc(100vh - 32px);
@@ -246,6 +281,10 @@ button:disabled {
 
 .release-notes-list li + li {
   margin-top: 7px;
+}
+
+.release-feedback-link {
+  margin-top: 16px;
 }
 
 .release-actions {
@@ -1009,6 +1048,21 @@ td input[data-field="contact"] {
 
   .app-footer {
     padding: 16px 12px 0;
+  }
+
+  .feedback-section {
+    align-items: stretch;
+    flex-direction: column;
+    margin: 14px 0 0;
+    border-right: 0;
+    border-left: 0;
+    border-radius: 0;
+    padding: 16px 12px;
+    box-shadow: none;
+  }
+
+  .feedback-link {
+    width: 100%;
   }
 
   .release-dialog {

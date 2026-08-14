@@ -1,4 +1,4 @@
-const APP_VERSION = "V3.0.1";
+const APP_VERSION = "V3.0.2";
 const APP_STORAGE_KEY = "line-schedule-tool-state-v1";
 const RELEASE_STORAGE_KEY = "line-schedule-tool-seen-release";
 const MOCK_COLLAB_STORAGE_KEY = "line-schedule-tool-mock-collaboration-v1";
@@ -8,9 +8,10 @@ const COLLAB_QUERY_KEY = "schedule";
 const SHARE_MESSAGE_PREFIX = "點我繼續編輯行程";
 const PRODUCTION_HOSTNAME = "dazzling-croquembouche-edae63.netlify.app";
 const RELEASE_NOTES = [
-  "🏥 新增中南區醫院「亞大」辨識。",
-  "💬 調整跨區提醒文字為「跨區提醒 麻煩 @協助安排」。",
-  "🔒 優化分享錯誤提示，避免顯示開發資訊。"
+  "📣 使用者回饋調查：EP 儀器排程系統已正式提供使用。",
+  "為了持續改善排程、分享、物流與未來功能，我們希望了解大家實際使用後的感受與需求。",
+  "歡迎告訴我們哪些功能最常使用、哪些地方還不夠方便，以及下一個最希望加入什麼功能。",
+  "你的回饋將作為後續版本開發優先順序的重要參考。"
 ];
 
 const NORTH_PLACES = [
