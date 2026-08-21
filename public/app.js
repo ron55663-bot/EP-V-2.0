@@ -1,4 +1,4 @@
-const APP_VERSION = "V3.0.4";
+const APP_VERSION = "V3.0.5";
 const APP_STORAGE_KEY = "line-schedule-tool-state-v1";
 const RELEASE_STORAGE_KEY = "line-schedule-tool-seen-release";
 const MOCK_COLLAB_STORAGE_KEY = "line-schedule-tool-mock-collaboration-v1";
@@ -8,8 +8,7 @@ const COLLAB_QUERY_KEY = "schedule";
 const SHARE_MESSAGE_PREFIX = "點我繼續編輯行程";
 const PRODUCTION_HOSTNAME = "dazzling-croquembouche-edae63.netlify.app";
 const RELEASE_NOTES = [
-  "📅 修正週末空白日期顯示：週六、週日沒有有效行程時，不再產生空白日期區塊。",
-  "週末若有實際行程，仍會正常顯示日期與所有行程；平日顯示邏輯維持不變。"
+  "修正 Google Sheet 無行程時的 FILTER 錯誤資料被誤判為排程，週末無有效行程時將不再顯示空白或錯誤內容。"
 ];
 
 const NORTH_PLACES = [
@@ -271,6 +270,8 @@ function parseInput(text) {
 }
 
 function parseBlock(block, index) {
+  if (isNoScheduleSourceBlock(block)) return null;
+
   const routeLine = block.lines[0] || "";
   const contactLine = block.lines.find((line) => line.startsWith("聯絡人_")) || "";
   const instrumentLine = block.lines.find((line) => line.startsWith("儀器_")) || "";
@@ -297,6 +298,24 @@ function parseBlock(block, index) {
     delivery: classifyDelivery(instruments),
     parseWarning: route.joinedNumericPlaceTime
   };
+}
+
+function isNoScheduleSourceBlock(block) {
+  return isNoScheduleSourceText((block?.lines || []).join("\n"));
+}
+
+function isNoScheduleSourceText(value) {
+  const text = normalizeText(value).replace(/\s+/g, " ").trim();
+  if (!text) return true;
+  const isFilterNoResult =
+    /#N\/A/i.test(text) ||
+    /No matches are found in FILTER evaluation/i.test(text) ||
+    /FILTER evaluation/i.test(text);
+  return isFilterNoResult && !hasScheduleSourceSignal(text);
+}
+
+function hasScheduleSourceSignal(text) {
+  return /至|送達|抵達|到達|取回|隔日送達|聯絡人_|儀器_/u.test(String(text || ""));
 }
 
 function parseRoute(line) {
@@ -907,7 +926,7 @@ function recordsToRawText(records) {
   records.forEach((record) => {
     const date = String(record.date || "");
     const text = String(record.text || "").trim().replace(/^"+|"+$/g, "");
-    if (!date || !text) return;
+    if (!date || !text || isNoScheduleSourceText(text)) return;
     if (!grouped.has(date)) grouped.set(date, []);
     grouped.get(date).push(text);
   });
@@ -943,7 +962,7 @@ function restoreAppState() {
     if (!saved || !Array.isArray(saved.schedules)) return;
 
     rawInput.value = String(saved.rawInput || "");
-    schedules = saved.schedules;
+    schedules = normalizeScheduleArray(saved.schedules);
     importWarnings = Array.isArray(saved.importWarnings) ? saved.importWarnings : [];
     if (saved.rangeStart) rangeStartInput.value = saved.rangeStart;
     if (saved.rangeEnd) rangeEndInput.value = saved.rangeEnd;
@@ -1624,10 +1643,26 @@ function compactScheduleForShare(schedule) {
 
 function normalizeSharedSchedules(sharedSchedules) {
   if (!Array.isArray(sharedSchedules)) return [];
-  if (sharedSchedules.every(Array.isArray)) {
-    return sharedSchedules.map(expandSharedSchedule);
-  }
-  return sharedSchedules;
+  const normalized = sharedSchedules.every(Array.isArray)
+    ? sharedSchedules.map(expandSharedSchedule)
+    : sharedSchedules;
+  return normalizeScheduleArray(normalized);
+}
+
+function normalizeScheduleArray(items) {
+  return (Array.isArray(items) ? items : []).filter((item) => !isNoScheduleModel(item));
+}
+
+function isNoScheduleModel(schedule) {
+  const sourceText = [
+    schedule?.from,
+    schedule?.to,
+    schedule?.instruments,
+    schedule?.action,
+    schedule?.time,
+    schedule?.note
+  ].filter(Boolean).join("\n");
+  return isNoScheduleSourceText(sourceText) || !isDisplayableSchedule(schedule);
 }
 
 function expandSharedSchedule(values, index) {

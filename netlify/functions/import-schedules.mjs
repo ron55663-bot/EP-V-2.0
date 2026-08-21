@@ -312,9 +312,10 @@ function extractMergedResults(rows, range) {
       );
       if (parsedDate) currentDate = parsedDate;
 
-      const text = String(rows[dataRow]?.[columnIndex] ?? "").trim();
+      const text = sheetValueToText(rows[dataRow]?.[columnIndex]);
       if (
         !text ||
+        isNoScheduleSourceText(text) ||
         !currentDate ||
         currentDate < range.start ||
         currentDate > range.end
@@ -330,6 +331,32 @@ function extractMergedResults(rows, range) {
   });
 
   return records;
+}
+
+function sheetValueToText(value) {
+  if (value == null) return "";
+  if (typeof value === "object") {
+    return Object.values(value)
+      .map((item) => sheetValueToText(item))
+      .filter(Boolean)
+      .join(" ")
+      .trim();
+  }
+  return String(value).trim();
+}
+
+function isNoScheduleSourceText(value) {
+  const text = String(value || "").normalize("NFKC").replace(/\s+/g, " ").trim();
+  if (!text) return true;
+  const isFilterNoResult =
+    /#N\/A/i.test(text) ||
+    /No matches are found in FILTER evaluation/i.test(text) ||
+    /FILTER evaluation/i.test(text);
+  return isFilterNoResult && !hasScheduleSourceSignal(text);
+}
+
+function hasScheduleSourceSignal(text) {
+  return /至|送達|抵達|到達|取回|隔日送達|聯絡人_|儀器_/u.test(String(text || ""));
 }
 
 function findDateColumn(headerRow, resultColumn) {
@@ -395,6 +422,7 @@ export const testHelpers = {
   findDateColumn,
   getMonthKeys,
   googleValueToIsoDate,
+  isNoScheduleSourceText,
   parseMonthlyFileName,
   parseRequestedRange,
   resolveMonthlyFiles
