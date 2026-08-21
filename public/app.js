@@ -1,4 +1,4 @@
-const APP_VERSION = "V3.0.2";
+const APP_VERSION = "V3.0.3";
 const APP_STORAGE_KEY = "line-schedule-tool-state-v1";
 const RELEASE_STORAGE_KEY = "line-schedule-tool-seen-release";
 const MOCK_COLLAB_STORAGE_KEY = "line-schedule-tool-mock-collaboration-v1";
@@ -8,10 +8,8 @@ const COLLAB_QUERY_KEY = "schedule";
 const SHARE_MESSAGE_PREFIX = "點我繼續編輯行程";
 const PRODUCTION_HOSTNAME = "dazzling-croquembouche-edae63.netlify.app";
 const RELEASE_NOTES = [
-  "📣 使用者回饋調查：EP 儀器排程系統已正式提供使用。",
-  "為了持續改善排程、分享、物流與未來功能，我們希望了解大家實際使用後的感受與需求。",
-  "歡迎告訴我們哪些功能最常使用、哪些地方還不夠方便，以及下一個最希望加入什麼功能。",
-  "你的回饋將作為後續版本開發優先順序的重要參考。"
+  "🏥 新增北區醫院辨識：東元、土城長庚、土長。",
+  "🏥 新增中南區醫院辨識：光田、埔榮、部南投。"
 ];
 
 const NORTH_PLACES = [
@@ -24,7 +22,7 @@ const SOUTH_PLACES = [
   "中榮", "中榮秀傳", "彰化秀傳", "濱秀", "中國", "中國醫", "中國醫B棟", "中國兒科", "彰基", "中山", "亞大", "大里仁愛",
   "麻新", "嘉長", "嘉榮", "嘉基", "高榮", "高醫", "高醫岡山", "南辦", "中辦", "高辦",
   "雲大", "雲林台大", "斗六成大", "成大", "高長", "長安", "屏基", "屏榮", "大林慈濟",
-  "中慈", "奇美", "光田", "高雄全統", "嘉義全統", "802", "802醫院"
+  "中慈", "埔榮", "部南投", "奇美", "光田", "高雄全統", "嘉義全統", "802", "802醫院"
 ];
 
 const CARGO_CODES = [
