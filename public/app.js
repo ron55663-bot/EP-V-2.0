@@ -1,4 +1,4 @@
-const APP_VERSION = "V3.0.3";
+const APP_VERSION = "V3.0.4";
 const APP_STORAGE_KEY = "line-schedule-tool-state-v1";
 const RELEASE_STORAGE_KEY = "line-schedule-tool-seen-release";
 const MOCK_COLLAB_STORAGE_KEY = "line-schedule-tool-mock-collaboration-v1";
@@ -8,8 +8,8 @@ const COLLAB_QUERY_KEY = "schedule";
 const SHARE_MESSAGE_PREFIX = "點我繼續編輯行程";
 const PRODUCTION_HOSTNAME = "dazzling-croquembouche-edae63.netlify.app";
 const RELEASE_NOTES = [
-  "🏥 新增北區醫院辨識：東元、土城長庚、土長。",
-  "🏥 新增中南區醫院辨識：光田、埔榮、部南投。"
+  "📅 修正週末空白日期顯示：週六、週日沒有有效行程時，不再產生空白日期區塊。",
+  "週末若有實際行程，仍會正常顯示日期與所有行程；平日顯示邏輯維持不變。"
 ];
 
 const NORTH_PLACES = [
@@ -2068,7 +2068,15 @@ function appendGrouped(lines, items) {
     grouped.get(key).push({ item, index });
   });
 
-  [...grouped.entries()]
+  const visibleGroups = [...grouped.entries()]
+    .filter(([date, entries]) => shouldShowDateGroup(date, entries));
+
+  if (!visibleGroups.length) {
+    lines.push("目前無行程");
+    return;
+  }
+
+  visibleGroups
     .sort(([dateA], [dateB]) => compareDate(dateA, dateB))
     .forEach(([date, entries], dateIndex) => {
     if (dateIndex > 0) lines.push("");
@@ -2083,6 +2091,31 @@ function appendGrouped(lines, items) {
         lines.push(formatSchedule(item));
     });
   });
+}
+
+function shouldShowDateGroup(date, entries) {
+  if (!isWeekendScheduleDate(date)) return true;
+  return entries.some(({ item }) => isDisplayableSchedule(item));
+}
+
+function isWeekendScheduleDate(date) {
+  const resolved = resolveScheduleDate(date);
+  if (!resolved) return false;
+  return resolved.getDay() === 0 || resolved.getDay() === 6;
+}
+
+function isDisplayableSchedule(item) {
+  const from = String(item?.from || "").trim();
+  const to = String(item?.to || "").trim();
+  const instruments = String(item?.instruments || "").trim();
+  return Boolean(
+    (from && from !== "未辨識") ||
+    (to && to !== "未辨識") ||
+    (instruments && instruments !== "未填") ||
+    String(item?.action || "").trim() ||
+    String(item?.time || "").trim() ||
+    String(item?.note || "").trim()
+  );
 }
 
 function compareMessageEntry(a, b) {
