@@ -1,4 +1,4 @@
-const APP_VERSION = "V3.0.5";
+const APP_VERSION = "V3.0.6";
 const APP_STORAGE_KEY = "line-schedule-tool-state-v1";
 const RELEASE_STORAGE_KEY = "line-schedule-tool-seen-release";
 const MOCK_COLLAB_STORAGE_KEY = "line-schedule-tool-mock-collaboration-v1";
@@ -8,7 +8,7 @@ const COLLAB_QUERY_KEY = "schedule";
 const SHARE_MESSAGE_PREFIX = "點我繼續編輯行程";
 const PRODUCTION_HOSTNAME = "dazzling-croquembouche-edae63.netlify.app";
 const RELEASE_NOTES = [
-  "修正 Google Sheet 無行程時的 FILTER 錯誤資料被誤判為排程，週末無有效行程時將不再顯示空白或錯誤內容。"
+  "🏥 新增中南區醫院辨識：部苗、部苗栗。"
 ];
 
 const NORTH_PLACES = [
@@ -21,7 +21,7 @@ const SOUTH_PLACES = [
   "中榮", "中榮秀傳", "彰化秀傳", "濱秀", "中國", "中國醫", "中國醫B棟", "中國兒科", "彰基", "中山", "亞大", "大里仁愛",
   "麻新", "嘉長", "嘉榮", "嘉基", "高榮", "高醫", "高醫岡山", "南辦", "中辦", "高辦",
   "雲大", "雲林台大", "斗六成大", "成大", "高長", "長安", "屏基", "屏榮", "大林慈濟",
-  "中慈", "埔榮", "部南投", "奇美", "光田", "高雄全統", "嘉義全統", "802", "802醫院"
+  "中慈", "埔榮", "部南投", "部苗", "部苗栗", "奇美", "光田", "高雄全統", "嘉義全統", "802", "802醫院"
 ];
 
 const CARGO_CODES = [
