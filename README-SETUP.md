@@ -1,6 +1,6 @@
 # Netlify 私人試算表設定
 
-目前版本：V3.0.6
+目前版本：V3.0.7
 
 ## Google 設定
 
@@ -12,13 +12,13 @@
 ## Netlify 設定
 
 1. 將本資料夾放入私人 GitHub repository，並把該 repository 連接到 Netlify。
-2. 在 Netlify 開啟 Identity，Registration preferences 設為 Invite only。
-3. 在 Identity > Registration > External providers 啟用 Google。
-4. 邀請允許使用程式的 Google 帳號 Email；使用者直接透過 Google 登入，不需建立 Netlify 密碼。
-5. 在 Project configuration > Environment variables 新增：
+2. 不需要啟用 Netlify Identity 或邀請使用者；使用者開啟正式網址即可使用。
+3. 在 Project configuration > Environment variables 新增：
    - `GOOGLE_CLIENT_EMAIL`：JSON 內的 `client_email`
    - `GOOGLE_PRIVATE_KEY`：JSON 內的完整 `private_key`
-6. 重新部署網站。
+4. 重新部署網站。
+
+注意：取消登入後，任何取得正式網址的人都可以讀取試算表匯入結果。Google 服務帳戶金鑰仍必須只放在 Netlify 環境變數，不可放入前端或 GitHub。
 
 ## 月份資料夾
 

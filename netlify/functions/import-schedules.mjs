@@ -11,10 +11,6 @@ export async function handler(event, context) {
     return jsonResponse(405, { error: "僅支援讀取資料。" });
   }
 
-  if (!context.clientContext?.user) {
-    return jsonResponse(401, { error: "請先登入。" });
-  }
-
   const range = parseRequestedRange(event.queryStringParameters || {});
   if (!range) {
     return jsonResponse(400, { error: "日期範圍無效，最多可選擇 10 日。" });

@@ -1,4 +1,4 @@
-const APP_VERSION = "V3.0.6";
+const APP_VERSION = "V3.0.7";
 const APP_STORAGE_KEY = "line-schedule-tool-state-v1";
 const RELEASE_STORAGE_KEY = "line-schedule-tool-seen-release";
 const MOCK_COLLAB_STORAGE_KEY = "line-schedule-tool-mock-collaboration-v1";
@@ -8,7 +8,8 @@ const COLLAB_QUERY_KEY = "schedule";
 const SHARE_MESSAGE_PREFIX = "點我繼續編輯行程";
 const PRODUCTION_HOSTNAME = "dazzling-croquembouche-edae63.netlify.app";
 const RELEASE_NOTES = [
-  "🏥 新增中南區醫院辨識：部苗、部苗栗。"
+  "🔓 取消 Google 登入，開啟網址即可使用 App。",
+  "📥 試算表匯入改為直接使用，不再要求使用者登入。"
 ];
 
 const NORTH_PLACES = [
@@ -48,7 +49,6 @@ const weeklyStatsBody = document.getElementById("weeklyStatsBody");
 const rangeStartInput = document.getElementById("rangeStart");
 const rangeEndInput = document.getElementById("rangeEnd");
 const sheetImportBtn = document.getElementById("sheetImportBtn");
-const loginBtn = document.getElementById("loginBtn");
 const importStatus = document.getElementById("importStatus");
 const releaseDialog = document.getElementById("releaseDialog");
 const releaseVersion = document.getElementById("releaseVersion");
@@ -164,25 +164,6 @@ sheetImportBtn.addEventListener("click", () => {
 });
 
 window.addEventListener("beforeunload", saveAppState);
-
-loginBtn.addEventListener("click", async () => {
-  const identity = window.netlifyIdentity;
-  if (!identity) {
-    setImportStatus("登入功能需從 Netlify 網址開啟。", true);
-    return;
-  }
-  if (identity.currentUser()) {
-    identity.logout();
-  } else {
-    try {
-      const loginUrl = await identity.gotrue.loginExternalUrl("google");
-      window.location.assign(loginUrl);
-    } catch {
-      setImportStatus("請確認 Netlify Identity 已啟用 Google 登入。", true);
-      identity.open("login");
-    }
-  }
-});
 
 document.querySelectorAll(".copy-btn").forEach((button) => {
   button.addEventListener("click", async () => {
@@ -879,25 +860,14 @@ async function importFromGoogleSheet() {
     return;
   }
 
-  const identity = window.netlifyIdentity;
-  const user = identity?.currentUser();
-  if (!user) {
-    setImportStatus("請先使用受邀的 Google 帳號登入。", true);
-    identity?.open("login");
-    return;
-  }
-
   sheetImportBtn.disabled = true;
   setImportStatus("正在讀取合併結果...");
   try {
-    const token = await user.jwt();
     const params = new URLSearchParams({
       start: rangeStartInput.value,
       end: rangeEndInput.value
     });
-    const response = await fetch(`/api/schedules?${params}`, {
-      headers: { Authorization: `Bearer ${token}` }
-    });
+    const response = await fetch(`/api/schedules?${params}`);
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "無法讀取試算表");
 
@@ -1447,12 +1417,7 @@ function setEditorReadOnly(readOnly) {
 }
 
 function getMockUserName() {
-  try {
-    const user = window.netlifyIdentity?.currentUser?.();
-    return user?.email || user?.user_metadata?.full_name || "Mock 使用者";
-  } catch {
-    return "Mock 使用者";
-  }
+  return "EP 使用者";
 }
 
 function formatDisplayDateTime(value) {
@@ -1758,30 +1723,6 @@ function setShareStatus(message, isError = false) {
 function setImportStatus(message, isError = false) {
   importStatus.textContent = message;
   importStatus.classList.toggle("error", isError);
-}
-
-function initializeNetlifyIdentity() {
-  const identity = window.netlifyIdentity;
-  if (!identity) return;
-
-  const updateLoginButton = (user) => {
-    loginBtn.textContent = user ? "登出" : "使用 Google 登入";
-  };
-
-  identity.on("init", (user) => {
-    updateLoginButton(user);
-    if (user && location.protocol !== "file:") importFromGoogleSheet();
-  });
-  identity.on("login", (user) => {
-    updateLoginButton(user);
-    identity.close();
-    importFromGoogleSheet();
-  });
-  identity.on("logout", () => {
-    updateLoginButton(null);
-    setImportStatus("已登出。");
-  });
-  identity.init();
 }
 
 function renderTracker(options = {}) {
@@ -2238,4 +2179,11 @@ function formatTimeAction(item) {
 renderTable();
 renderOutputs();
 renderTracker();
-initializeNetlifyIdentity();
+
+const hasSharedScheduleUrl = new URLSearchParams(location.search).has(SHARE_QUERY_KEY)
+  || new URLSearchParams(location.search).has(COLLAB_QUERY_KEY)
+  || location.hash.startsWith(SHARE_HASH_PREFIX);
+const isLocalHost = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+if (location.protocol !== "file:" && !isLocalHost && !hasSharedScheduleUrl) {
+  importFromGoogleSheet();
+}
