@@ -1,4 +1,4 @@
-const APP_VERSION = "V3.0.7";
+const APP_VERSION = "V3.0.8";
 const APP_STORAGE_KEY = "line-schedule-tool-state-v1";
 const RELEASE_STORAGE_KEY = "line-schedule-tool-seen-release";
 const MOCK_COLLAB_STORAGE_KEY = "line-schedule-tool-mock-collaboration-v1";
@@ -8,8 +8,7 @@ const COLLAB_QUERY_KEY = "schedule";
 const SHARE_MESSAGE_PREFIX = "點我繼續編輯行程";
 const PRODUCTION_HOSTNAME = "dazzling-croquembouche-edae63.netlify.app";
 const RELEASE_NOTES = [
-  "🔓 取消 Google 登入，開啟網址即可使用 App。",
-  "📥 試算表匯入改為直接使用，不再要求使用者登入。"
+  "📅 修正 12 月報表檔名辨識，支援更多月份命名方式。"
 ];
 
 const NORTH_PLACES = [

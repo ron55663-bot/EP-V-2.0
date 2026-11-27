@@ -209,7 +209,7 @@ function resolveMonthlyFiles(files, monthKeys) {
     const pool = exactYear.length ? exactYear : noYear;
 
     if (!pool.length) {
-      warnings.push(`${key} 找不到月份試算表`);
+      warnings.push(`${key} 找不到月份試算表，請確認檔案在指定 Drive 資料夾，且檔名包含「${month}月」或「${year}-${String(month).padStart(2, "0")}」`);
       return;
     }
 
@@ -231,12 +231,13 @@ function resolveMonthlyFiles(files, monthKeys) {
 
 function parseMonthlyFileName(name) {
   const normalized = String(name || "").normalize("NFKC");
-  const monthMatch = normalized.match(/(\d{1,2})月行程輸出/);
-  if (!monthMatch) return null;
-  const yearMatch = normalized.match(/(\d{4})\s*(?:年|-)\s*\d{1,2}月行程輸出/);
+  const yearMonthMatch = normalized.match(/(\d{4})\s*(?:年|-|\/)\s*(\d{1,2})\s*月?/);
+  const monthMatch = normalized.match(/(?:^|[^\d])(\d{1,2})\s*月/);
+  const month = yearMonthMatch ? Number(yearMonthMatch[2]) : monthMatch ? Number(monthMatch[1]) : null;
+  if (!month || month < 1 || month > 12) return null;
   return {
-    year: yearMatch ? Number(yearMatch[1]) : null,
-    month: Number(monthMatch[1]),
+    year: yearMonthMatch ? Number(yearMonthMatch[1]) : null,
+    month,
     isBackup: /備份|backup/i.test(normalized)
   };
 }
