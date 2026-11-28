@@ -1,4 +1,4 @@
-const APP_VERSION = "V3.0.8";
+const APP_VERSION = "V3.0.9";
 const APP_STORAGE_KEY = "line-schedule-tool-state-v1";
 const RELEASE_STORAGE_KEY = "line-schedule-tool-seen-release";
 const MOCK_COLLAB_STORAGE_KEY = "line-schedule-tool-mock-collaboration-v1";
@@ -6,9 +6,12 @@ const SHARE_HASH_PREFIX = "#share=";
 const SHARE_QUERY_KEY = "share";
 const COLLAB_QUERY_KEY = "schedule";
 const SHARE_MESSAGE_PREFIX = "點我繼續編輯行程";
+const SHARE_FAILED_MESSAGE = "分享連結建立失敗，這次沒有分享出去。請稍後再按一次「分享排程」。";
 const PRODUCTION_HOSTNAME = "dazzling-croquembouche-edae63.netlify.app";
 const RELEASE_NOTES = [
-  "📅 修正 12 月報表檔名辨識，支援更多月份命名方式。"
+  "💾 重新整理頁面時，會保留你修改過或同事分享的行程，不再被試算表資料蓋掉。",
+  "🔗 分享失敗時會直接提示，不會再送出別人打不開的連結。",
+  "📅 月份報表辨識優先使用「行程輸出」檔案，避免讀到同資料夾的其他試算表。"
 ];
 
 const NORTH_PLACES = [
@@ -62,6 +65,10 @@ const shareStatus = document.getElementById("shareStatus");
 let currentShareUrl = "";
 let currentSharedSchedule = null;
 let collaborationDirty = false;
+// True when the on-screen schedule holds content that is not simply the latest
+// sheet import (user edits, or a colleague's shared schedule). Such content must
+// not be silently replaced by the automatic import on page load.
+let hasLocalEdits = false;
 
 document.getElementById("appVersion").textContent = APP_VERSION;
 setDefaultDateRange();
@@ -535,6 +542,7 @@ function renderTable() {
       warning.addEventListener("click", () => {
         schedules[index].warningAcknowledged = true;
         schedules[index].parseWarning = false;
+        hasLocalEdits = true;
         saveAppState();
         markCollaborationDirty();
         renderTable();
@@ -555,6 +563,7 @@ function renderTable() {
           const phoneField = row.querySelector('[data-field="phone"]');
           phoneField.value = syncContactPhone(schedules[index], field.value);
         }
+        hasLocalEdits = true;
         saveAppState();
         markCollaborationDirty();
         renderOutputs();
@@ -582,6 +591,7 @@ function renderTable() {
     });
     row.querySelector("[data-remove]").addEventListener("click", () => {
       schedules.splice(index, 1);
+      hasLocalEdits = true;
       saveAppState();
       markCollaborationDirty();
       renderTable();
@@ -848,7 +858,7 @@ function renderOutputs() {
   southOutput.value = buildMessage("south");
 }
 
-async function importFromGoogleSheet() {
+async function importFromGoogleSheet(options = {}) {
   const range = getSelectedDateRange();
   if (!range) {
     setImportStatus("日期範圍最多只能選擇 10 日。", true);
@@ -857,6 +867,13 @@ async function importFromGoogleSheet() {
   if (location.protocol === "file:") {
     setImportStatus("試算表匯入需在 Netlify 網址使用；本機仍可手動貼上資料。", true);
     return;
+  }
+  if (!options.auto && hasLocalEdits && schedules.length) {
+    const confirmed = window.confirm("匯入後會以試算表資料取代目前畫面上的行程（包含你的修改或同事分享的內容）。確定要匯入嗎？");
+    if (!confirmed) {
+      setImportStatus("已取消匯入，保留目前的行程。");
+      return;
+    }
   }
 
   sheetImportBtn.disabled = true;
@@ -873,6 +890,7 @@ async function importFromGoogleSheet() {
     importWarnings = Array.isArray(data.warnings) ? data.warnings : [];
     rawInput.value = recordsToRawText(data.records || []);
     schedules = parseInput(rawInput.value);
+    hasLocalEdits = false;
     saveAppState();
     markCollaborationDirty();
     renderTable();
@@ -918,7 +936,8 @@ function saveAppState() {
       rangeStart: rangeStartInput.value,
       rangeEnd: rangeEndInput.value,
       messageFormat: messageFormatSelect.value,
-      scheduleRegionFilter: scheduleRegionFilter.value
+      scheduleRegionFilter: scheduleRegionFilter.value,
+      hasLocalEdits
     }));
   } catch {
     // The app remains usable when browser storage is unavailable.
@@ -933,6 +952,7 @@ function restoreAppState() {
     rawInput.value = String(saved.rawInput || "");
     schedules = normalizeScheduleArray(saved.schedules);
     importWarnings = Array.isArray(saved.importWarnings) ? saved.importWarnings : [];
+    hasLocalEdits = saved.hasLocalEdits === true;
     if (saved.rangeStart) rangeStartInput.value = saved.rangeStart;
     if (saved.rangeEnd) rangeEndInput.value = saved.rangeEnd;
     if (saved.messageFormat === "traditional" || saved.messageFormat === "modern") {
@@ -1260,19 +1280,18 @@ async function shareScheduleDirectly() {
 async function createShareUrlForCurrentSchedule() {
   if (!schedules.length) throw new Error("目前沒有可分享的行程。");
   saveAppState();
-  if (isProduction() && isBlobAvailable()) {
+  if (isBlobAvailable()) {
+    // Never fall back to the local mock link on a hosted site: that link only
+    // opens in the sender's own browser, so colleagues would receive a dead link.
     try {
       currentShareUrl = await createShortShareUrl(createCompactSharePayload());
       return currentShareUrl;
     } catch (error) {
-      console.error("Production share storage failed. Falling back to local mock sharing.", error);
-      if (isShareStorageUnavailable(error)) {
-        setShareStatus("分享功能尚未啟用，請稍後再試。");
-      }
+      console.error("Share storage failed; no link was created.", error);
+      throw new Error(SHARE_FAILED_MESSAGE);
     }
-  } else {
-    console.info("Sharing uses local mock storage outside production or when Blob storage is unavailable.");
   }
+  console.info("Sharing uses local mock storage on localhost or file:// only.");
   return ensureCurrentScheduleIsShared();
 }
 
@@ -1432,19 +1451,7 @@ function formatDisplayDateTime(value) {
 }
 
 async function buildShareUrl() {
-  const payload = createCompactSharePayload();
-  if (isProduction() && isBlobAvailable()) {
-    try {
-      const shortUrl = await createShortShareUrl(payload);
-      if (shortUrl) return shortUrl;
-    } catch (error) {
-      console.error("Production share storage failed. Falling back to local mock sharing.", error);
-      if (isShareStorageUnavailable(error)) {
-        setShareStatus("分享功能尚未啟用，請稍後再試。");
-      }
-    }
-  }
-  return ensureCurrentScheduleIsShared();
+  return createShareUrlForCurrentSchedule();
 }
 
 async function createShortShareUrl(payload) {
@@ -1477,7 +1484,9 @@ function isProduction() {
 }
 
 function isBlobAvailable() {
-  return isProduction();
+  // Any hosted HTTPS deploy (production or a Netlify Deploy Preview) has the
+  // share Function and Blobs; only local development uses the mock store.
+  return location.protocol === "https:";
 }
 
 function isShareStorageUnavailable(error) {
@@ -1555,6 +1564,7 @@ function applySharedState(shared) {
   if (sharedRegionFilter === "all" || sharedRegionFilter === "north" || sharedRegionFilter === "south") {
     scheduleRegionFilter.value = sharedRegionFilter;
   }
+  hasLocalEdits = true;
   updateDateRangeLimits();
 }
 
@@ -2183,6 +2193,14 @@ const hasSharedScheduleUrl = new URLSearchParams(location.search).has(SHARE_QUER
   || new URLSearchParams(location.search).has(COLLAB_QUERY_KEY)
   || location.hash.startsWith(SHARE_HASH_PREFIX);
 const isLocalHost = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+// Kept edits only matter while their date range has not ended; an outdated
+// range (e.g. last week's edits) falls back to the normal automatic import.
+const localEditsStillCurrent = hasLocalEdits && schedules.length > 0 &&
+  rangeEndInput.value >= formatDateInput(new Date());
 if (location.protocol !== "file:" && !isLocalHost && !hasSharedScheduleUrl) {
-  importFromGoogleSheet();
+  if (localEditsStillCurrent) {
+    setImportStatus("已保留上次的編輯內容，未自動匯入。需要試算表最新資料時，請按「從試算表匯入」。");
+  } else {
+    importFromGoogleSheet({ auto: true });
+  }
 }

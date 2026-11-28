@@ -201,9 +201,13 @@ function resolveMonthlyFiles(files, monthKeys) {
     const [yearText, monthText] = key.split("-");
     const year = Number(yearText);
     const month = Number(monthText);
-    const candidates = files
+    const monthMatches = files
       .map((file) => ({ file, parsed: parseMonthlyFileName(file.name) }))
       .filter((item) => item.parsed?.month === month);
+    // Prefer files that look like the schedule report, so an unrelated sheet in
+    // the same folder (e.g. a "12月" note) never wins just by being newer.
+    const scheduleNamed = monthMatches.filter((item) => item.parsed.isScheduleFile);
+    const candidates = scheduleNamed.length ? scheduleNamed : monthMatches;
     const exactYear = candidates.filter((item) => item.parsed.year === year);
     const noYear = candidates.filter((item) => item.parsed.year === null);
     const pool = exactYear.length ? exactYear : noYear;
@@ -238,7 +242,8 @@ function parseMonthlyFileName(name) {
   return {
     year: yearMonthMatch ? Number(yearMonthMatch[1]) : null,
     month,
-    isBackup: /備份|backup/i.test(normalized)
+    isBackup: /備份|backup/i.test(normalized),
+    isScheduleFile: /行程輸出|調度/.test(normalized)
   };
 }
 
