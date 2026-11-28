@@ -1,6 +1,6 @@
 # Netlify 私人試算表設定
 
-目前版本：V3.0.10
+目前版本：V3.1.0
 
 ## Google 設定
 
@@ -12,13 +12,22 @@
 ## Netlify 設定
 
 1. 將本資料夾放入私人 GitHub repository，並把該 repository 連接到 Netlify。
-2. 不需要啟用 Netlify Identity 或邀請使用者；使用者開啟正式網址即可使用。
-3. 在 Project configuration > Environment variables 新增：
+2. 不需要 Netlify Identity。V3.1.0 起使用共用帳號密碼登入（同一台裝置記住 30 天）。
+3. 在 Project configuration > Environment variables 新增（Scopes 選 All、Deploy contexts 包含 Production 與 Deploy Previews）：
    - `GOOGLE_CLIENT_EMAIL`：JSON 內的 `client_email`
    - `GOOGLE_PRIVATE_KEY`：JSON 內的完整 `private_key`
+   - `APP_LOGIN_USER`：共用登入帳號
+   - `APP_LOGIN_PASSWORD`：共用登入密碼
 4. 重新部署網站。
 
-注意：取消登入後，任何取得正式網址的人都可以讀取試算表匯入結果。Google 服務帳戶金鑰仍必須只放在 Netlify 環境變數，不可放入前端或 GitHub。
+注意：
+- 帳號、密碼、Google 金鑰都只能放在 Netlify 環境變數，不可放入前端或 GitHub（這個 repository 是公開的）。
+- 沒設定 `APP_LOGIN_USER`／`APP_LOGIN_PASSWORD` 時，所有人都無法登入，匯入、分享、地點清單都會停用。
+- 改密碼後，所有人會被登出，需要用新密碼重新登入。
+
+## 地點清單
+
+新醫院或寄送點可在 App 內設定北區／中南區（說明頁「地點清單」，或在待確認那筆直接設定），存在 Netlify Blobs 的 `schedule-places`，所有人共用，並保留修改紀錄。程式內建的醫院清單仍在 `public/app.js`。
 
 ## 月份資料夾
 

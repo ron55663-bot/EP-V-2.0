@@ -1,4 +1,5 @@
 import { createSign } from "node:crypto";
+import { requireLogin } from "../shared/auth.mjs";
 
 const DRIVE_FOLDER_ID = "135RnZu-d1nKdnPiysxpvCtZKlomrGwND";
 const GOOGLE_SCOPE = [
@@ -10,6 +11,9 @@ export async function handler(event, context) {
   if (event.httpMethod !== "GET") {
     return jsonResponse(405, { error: "僅支援讀取資料。" });
   }
+
+  const denied = requireLogin(event, jsonResponse);
+  if (denied) return denied;
 
   const range = parseRequestedRange(event.queryStringParameters || {});
   if (!range) {

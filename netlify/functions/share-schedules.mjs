@@ -1,11 +1,14 @@
 import { randomBytes } from "node:crypto";
 import { getStore } from "@netlify/blobs";
+import { requireLogin } from "../shared/auth.mjs";
 
 const STORE_NAME = "schedule-shares";
 const MAX_BODY_LENGTH = 250000;
 const ID_PATTERN = /^[a-zA-Z0-9_-]{8,32}$/;
 
 export async function handler(event) {
+  const denied = requireLogin(event, jsonResponse);
+  if (denied) return denied;
   if (event.httpMethod === "POST") return createShare(event);
   if (event.httpMethod === "GET") return readShare(event);
   return jsonResponse(405, { error: "僅支援建立與讀取分享連結。" });
