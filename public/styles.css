@@ -1084,3 +1084,27 @@ td input[data-field="contact"] {
     width: 100%;
   }
 }
+
+/* V3.0.10 可併成一趟提醒 */
+.consolidate-hint td {
+  padding: 8px 12px;
+  background: #eaf3f1;
+  color: #0a5c50;
+  font-size: 13px;
+  line-height: 1.6;
+  border-left: 4px solid #0e7c6b;
+}
+
+.consolidate-hint strong {
+  margin-right: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #0e7c6b;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.consolidate-member td:first-child {
+  box-shadow: inset 4px 0 0 #0e7c6b;
+}

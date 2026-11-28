@@ -1,4 +1,4 @@
-const APP_VERSION = "V3.0.9";
+const APP_VERSION = "V3.0.10";
 const APP_STORAGE_KEY = "line-schedule-tool-state-v1";
 const RELEASE_STORAGE_KEY = "line-schedule-tool-seen-release";
 const MOCK_COLLAB_STORAGE_KEY = "line-schedule-tool-mock-collaboration-v1";
@@ -9,9 +9,7 @@ const SHARE_MESSAGE_PREFIX = "點我繼續編輯行程";
 const SHARE_FAILED_MESSAGE = "分享連結建立失敗，這次沒有分享出去。請稍後再按一次「分享排程」。";
 const PRODUCTION_HOSTNAME = "dazzling-croquembouche-edae63.netlify.app";
 const RELEASE_NOTES = [
-  "💾 重新整理頁面時，會保留你修改過或同事分享的行程，不再被試算表資料蓋掉。",
-  "🔗 分享失敗時會直接提示，不會再送出別人打不開的連結。",
-  "📅 月份報表辨識優先使用「行程輸出」檔案，避免讀到同資料夾的其他試算表。"
+  "🚚 同一天、同一條路線有兩趟以上送達或取回時，會提醒「可併成一趟」並建議時間，請到 Sheet 修正。"
 ];
 
 const NORTH_PLACES = [
@@ -515,6 +513,9 @@ function renderTable() {
 
   let previousRegion = "";
   let companyDividerShown = false;
+  const hints = buildConsolidationHints();
+  const hintMemberIndexes = new Set(hints.flatMap((hint) => hint.indexes));
+  const hintShown = new Set();
   visibleIndexes.forEach((index) => {
     const schedule = schedules[index];
     if (schedule.delivery === "company" && !companyDividerShown) {
@@ -528,7 +529,14 @@ function renderTable() {
       previousRegion = schedule.region;
     }
 
+    const hint = hints.find((item) => item.indexes.includes(index));
+    if (hint && !hintShown.has(hint)) {
+      scheduleBody.appendChild(createConsolidationHintRow(hint));
+      hintShown.add(hint);
+    }
+
     const row = rowTemplate.content.firstElementChild.cloneNode(true);
+    if (hintMemberIndexes.has(index)) row.classList.add("consolidate-member");
     if (scheduleNeedsReview(schedule)) {
       row.classList.add("needs-review");
       row.title = "醫院無法辨識，或數字院所與時間相連，請人工確認";
@@ -579,6 +587,10 @@ function renderTable() {
           renderTracker({ keepSelection: true });
         });
       }
+      if (["date", "time", "action", "instruments", "contact"].includes(field.dataset.field)) {
+        // Refresh the 可併成一趟 hints once the edit is finished (not on every keystroke).
+        field.addEventListener("change", () => renderTable());
+      }
       if (field.dataset.field === "delivery") {
         field.addEventListener("change", () => {
           saveAppState();
@@ -610,9 +622,75 @@ function updateSummaryText(visibleCount) {
   const southCount = schedules.filter((item) => item.region === "south").length;
   const companyCount = schedules.filter((item) => item.delivery === "company").length;
   const reviewCount = schedules.filter(scheduleNeedsReview).length;
+  const consolidateCount = buildConsolidationHints().length;
   const filterLabel = getScheduleFilterLabel();
   const filterText = scheduleRegionFilter.value === "all" ? "" : `，目前顯示 ${filterLabel} ${visibleCount} 筆`;
-  summaryText.textContent = `共 ${schedules.length} 筆，北區 ${northCount} 筆，中南區 ${southCount} 筆，公司物流自送 ${companyCount} 筆${reviewCount ? `，❗️待確認 ${reviewCount} 筆` : ""}${filterText}；表格依日期與區域排序`;
+  summaryText.textContent = `共 ${schedules.length} 筆，北區 ${northCount} 筆，中南區 ${southCount} 筆，公司物流自送 ${companyCount} 筆${reviewCount ? `，❗️待確認 ${reviewCount} 筆` : ""}${consolidateCount ? `，可併成一趟 ${consolidateCount} 組` : ""}${filterText}；表格依日期與區域排序`;
+}
+
+// 同一天、起點與終點相同、動作相同的多趟運送（儀器、時間可以不同）：
+// 只提醒「可併成一趟」並建議時間，不在 App 內合併，修正仍在 Google Sheet 進行。
+const CONSOLIDATE_ACTIONS = new Set(["送達", "隔日送達", "取回"]);
+
+function buildConsolidationHints() {
+  const groups = new Map();
+  schedules.forEach((schedule, index) => {
+    const from = normalizeText(schedule.from).trim();
+    const to = normalizeText(schedule.to).trim();
+    const date = String(schedule.date || "").trim();
+    if (!date || !CONSOLIDATE_ACTIONS.has(schedule.action)) return;
+    if (!from || !to || from === "未辨識" || to === "未辨識") return;
+    const key = [date, from, to, schedule.action].join("|");
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(index);
+  });
+
+  const hints = [];
+  groups.forEach((indexes) => {
+    if (indexes.length < 2) return;
+    hints.push(describeConsolidation(indexes));
+  });
+  return hints;
+}
+
+function describeConsolidation(indexes) {
+  const items = indexes
+    .map((index) => schedules[index])
+    .slice()
+    .sort((a, b) => getTimeSortValue(a.time) - getTimeSortValue(b.time));
+  const first = items[0];
+  const isPickup = first.action === "取回";
+  const timed = items.filter((item) => getTimeSortValue(item.time) !== Number.MAX_SAFE_INTEGER);
+  const suggestedTime = timed.length
+    ? (isPickup ? timed[timed.length - 1].time : timed[0].time)
+    : "";
+  const instruments = [...new Set(items.flatMap((item) => splitInstruments(item.instruments)))];
+  const contacts = [...new Set(items
+    .flatMap((item) => splitContactNames(item.contact || ""))
+    .filter((name) => name && name !== "業務"))];
+  const deliveries = new Set(items.map((item) => item.delivery));
+  const parts = items.map((item) => `${item.time || "時間未填"} ${item.instruments || "未填"}`);
+
+  const extras = [];
+  if (deliveries.size > 1 && deliveries.has("cargo")) extras.push("改用物流貨運");
+  if (contacts.length > 1) extras.push(`聯絡人 ${contacts.join("、")}`);
+
+  const text = `${first.date} ${first.from} → ${first.to} 有 ${items.length} 趟${first.action}（${parts.join("、")}），` +
+    `建議併成一趟：${suggestedTime || "時間另定"} 一起${first.action} ${instruments.join("、") || "儀器"}` +
+    `${extras.length ? `，${extras.join("，")}` : ""}。請到 Sheet 修正。`;
+  return { indexes, text, suggestedTime, instruments };
+}
+
+function createConsolidationHintRow(hint) {
+  const row = document.createElement("tr");
+  row.className = "consolidate-hint";
+  const cell = document.createElement("td");
+  cell.colSpan = 12;
+  const label = document.createElement("strong");
+  label.textContent = "可併成一趟";
+  cell.append(label, document.createTextNode(hint.text));
+  row.appendChild(cell);
+  return row;
 }
 
 function createRegionDivider(region) {
