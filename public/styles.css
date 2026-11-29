@@ -398,3 +398,8 @@ body.logged-out .app-shell { visibility: hidden; }
 .schedule-table tr.flash td:last-child { box-shadow: inset -3px 3px 0 var(--warn), inset 0 -3px 0 var(--warn); }
 .m-item.flash { margin: 4px -8px; padding: 0 8px; border-radius: 14px; border: 3px solid var(--warn); background: #fff4e0; }
 .chip-merge, .chip-warn { min-height: 36px; }
+
+/* 手機清單排列方式；依路線時，接續的那一趟往右縮並用線連起來 */
+.list-order button { font-size: 12px; padding: 7px 10px; }
+.m-item.chained { position: relative; margin-left: 20px; }
+.m-item.chained::before { content: ""; position: absolute; left: -12px; top: -14px; bottom: 50%; width: 10px; border-left: 2px solid #b8c4d2; border-bottom: 2px solid #b8c4d2; border-bottom-left-radius: 8px; }

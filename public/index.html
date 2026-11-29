@@ -89,6 +89,10 @@
         <div class="schedule-layout">
           <div class="schedule-main">
             <div id="dayStrip" class="day-strip phone-only" role="group" aria-label="選擇日期"></div>
+            <div class="segmented phone-only list-order" role="group" aria-label="排列方式" id="phoneOrderSeg">
+              <button type="button" data-order="time" aria-pressed="true">時間順序</button>
+              <button type="button" data-order="route" aria-pressed="false">依路線（送達 → 取回）</button>
+            </div>
             <div id="phoneList" class="phone-list phone-only"></div>
 
             <div class="card table-card desk-only">

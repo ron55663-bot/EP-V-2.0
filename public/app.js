@@ -93,6 +93,14 @@ let phoneDayChosenByUser = false;
 let highlightedIndexes = new Set();
 let highlightTimer = null;
 let mergeAlertCursor = 0;
+const PHONE_ORDER_KEY = "ep-schedule-phone-order-v1";
+let phoneOrder = (() => {
+  try {
+    return localStorage.getItem(PHONE_ORDER_KEY) === "route" ? "route" : "time";
+  } catch {
+    return "time";
+  }
+})();
 let expandedPhoneIndex = -1;
 let networkStarted = false;
 
@@ -938,10 +946,15 @@ function renderPhoneList() {
     phoneList.innerHTML = '<p class="phone-empty">匯入正式資料後，這裡會顯示行程。</p>';
     return;
   }
-  // Phone list: one day, in time order (trips without a time go last).
-  const dayIndexes = visibleIndexes
+  // Phone list: one day, in time order (trips without a time go last), or chained by route.
+  const timeOrdered = visibleIndexes
     .filter((index) => schedules[index].date === selectedPhoneDay)
     .sort((a, b) => getTimeSortValue(schedules[a].time) - getTimeSortValue(schedules[b].time) || a - b);
+  const chained = phoneOrder === "route" ? chainByRoute(timeOrdered) : null;
+  const dayIndexes = chained ? chained.order : timeOrdered;
+  document.querySelectorAll("#phoneOrderSeg [data-order]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.order === phoneOrder));
+  });
   const undated = visibleIndexes.filter((index) => !labels.includes(schedules[index].date));
   if (!dayIndexes.length) {
     const empty = document.createElement("p");
@@ -962,7 +975,9 @@ function renderPhoneList() {
       phoneList.appendChild(card);
       hintShown.add(hint);
     }
-    phoneList.appendChild(createPhoneItem(index));
+    const item = createPhoneItem(index);
+    if (chained?.continues.has(index)) item.classList.add("chained");
+    phoneList.appendChild(item);
   });
   appendItems(dayIndexes);
   if (undated.length) {
@@ -3278,3 +3293,44 @@ function renderRouteCards(routes) {
   const lastIndex = labels.indexOf(dates[dates.length - 1]);
   if (lastIndex >= 0 && lastIndex < labels.length - 1) addIdle(labels[lastIndex + 1], labels[labels.length - 1]);
 }
+
+
+// 依路線排列：送達某家醫院後，緊接著放「從那家醫院出發」的下一趟（取回或轉台），一路接到回辦公室。
+// 優先接上有相同儀器的那一趟；其他行程仍依時間排在各自的串接之間。
+function chainByRoute(timeOrdered) {
+  const placed = new Set();
+  const order = [];
+  const continues = new Set();
+  const placeKey = (value) => normalizeText(value).replace(/\s+/g, "").trim();
+  timeOrdered.forEach((start) => {
+    if (placed.has(start)) return;
+    placed.add(start);
+    order.push(start);
+    let current = schedules[start];
+    while (current && placeKindRegion(current.to) !== "office") {
+      const here = placeKey(current.to);
+      const candidates = timeOrdered.filter((index) => !placed.has(index) && placeKey(schedules[index].from) === here);
+      if (!candidates.length) break;
+      const instruments = new Set(splitInstruments(current.instruments));
+      const next = candidates.find((index) => splitInstruments(schedules[index].instruments).some((code) => instruments.has(code))) ?? candidates[0];
+      placed.add(next);
+      order.push(next);
+      continues.add(next);
+      current = schedules[next];
+    }
+  });
+  return { order, continues };
+}
+
+document.querySelectorAll("#phoneOrderSeg [data-order]").forEach((button) => {
+  button.addEventListener("click", () => {
+    phoneOrder = button.dataset.order;
+    try {
+      localStorage.setItem(PHONE_ORDER_KEY, phoneOrder);
+    } catch {
+      // Falls back to time order next visit.
+    }
+    expandedPhoneIndex = -1;
+    renderPhoneList();
+  });
+});
