@@ -2442,8 +2442,9 @@ function renderTrackingResult() {
   trackingBody.innerHTML = "";
 
   if (!selected) {
-    trackingSummary.textContent = "調度次數：0次｜借用次數：0次";
+    trackingSummary.textContent = "點一台儀器看路線。";
     trackingText.value = "";
+    renderRouteCards([]);
     trackingBody.innerHTML = '<tr class="empty-row"><td colspan="6">請先在第一頁貼上資料並產生行程。</td></tr>';
     return;
   }
@@ -2458,6 +2459,7 @@ function renderTrackingResult() {
 
   if (!routes.length) {
     trackingText.value = "";
+    renderRouteCards([]);
     trackingBody.innerHTML = '<tr class="empty-row"><td colspan="6">找不到這個儀器的行程。</td></tr>';
     return;
   }
@@ -2481,6 +2483,9 @@ function renderTrackingResult() {
   });
 
   trackingText.value = buildTrackingText(selected, routes);
+  renderRouteCards(routes);
+  const last = routes[routes.length - 1];
+  trackingSummary.textContent = `借用 ${borrowingCount} 次・調度 ${routes.length} 趟・最後位置：${last.to || "未填"}`;
 }
 
 function scheduleHasInstrument(schedule, selected) {
@@ -3107,4 +3112,137 @@ if (location.protocol === "file:" || isLocalHost) {
   startAfterLogin();
 } else {
   showLogin();
+}
+
+
+// ---------- 儀器路線：每天一張卡 (V3.1.0, user choice 2026-11-29 option B) ----------
+
+function routeNode(name) {
+  const node = document.createElement("span");
+  const kind = placeKindRegion(name);
+  node.className = `route-node ${kind === "office" ? "office" : kind}`;
+  node.textContent = name || "未填";
+  return node;
+}
+
+function routeArrow(trip) {
+  const arrow = document.createElement("span");
+  arrow.className = `route-arrow${trip.action === "取回" ? " back" : ""}`;
+  const time = document.createElement("b");
+  time.textContent = trip.time || "時間未填";
+  const line = document.createElement("i");
+  line.setAttribute("aria-hidden", "true");
+  const verb = document.createElement("small");
+  verb.textContent = trip.action || "移動";
+  arrow.append(time, line, verb);
+  return arrow;
+}
+
+function hoursBetween(start, end) {
+  const a = getTimeSortValue(start);
+  const b = getTimeSortValue(end);
+  if (a === Number.MAX_SAFE_INTEGER || b === Number.MAX_SAFE_INTEGER || b <= a) return "";
+  const minutes = b - a;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? `${hours} 小時 ${rest} 分` : `${hours} 小時`;
+}
+
+function describeDayStay(trips) {
+  const notes = [];
+  trips.forEach((trip, index) => {
+    const delivered = trip.action === "送達" || trip.action === "隔日送達";
+    if (!delivered || placeKindRegion(trip.to) === "office") return;
+    const pickup = trips.slice(index + 1).find((next) => next.action === "取回" && next.from === trip.to);
+    if (pickup) {
+      const duration = hoursBetween(trip.time, pickup.time);
+      notes.push(`在${trip.to}${duration ? ` ${duration}` : ""}`);
+    } else {
+      notes.push(`留在${trip.to}過夜`);
+    }
+  });
+  return notes.join("・");
+}
+
+function renderRouteCards(routes) {
+  const box = document.getElementById("routeCards");
+  if (!box) return;
+  box.innerHTML = "";
+  if (!routes.length) {
+    box.innerHTML = '<p class="muted">沒有這台儀器的行程。</p>';
+    return;
+  }
+  const labels = getRangeDays().map(monthDayLabel);
+  const dates = [...new Set(routes.map((route) => route.date || "未填日期"))];
+  const weekdays = ["日", "一", "二", "三", "四", "五", "六"];
+  const range = getSelectedDateRange();
+  let lastPlace = "";
+
+  const addIdle = (fromLabel, toLabel) => {
+    if (!lastPlace) return;
+    const idle = document.createElement("div");
+    idle.className = "route-idle";
+    const span = document.createElement("span");
+    const where = placeKindRegion(lastPlace) === "office" ? `在${lastPlace}` : `留在${lastPlace}`;
+    span.textContent = fromLabel === toLabel ? `${fromLabel} ${where}` : `${fromLabel} – ${toLabel} ${where}`;
+    idle.appendChild(span);
+    box.appendChild(idle);
+  };
+
+  dates.forEach((date, dateIndex) => {
+    // Days in the range with no trip between the previous trip day and this one.
+    const from = labels.indexOf(dates[dateIndex - 1]);
+    const to = labels.indexOf(date);
+    if (dateIndex > 0 && from >= 0 && to > from + 1) addIdle(labels[from + 1], labels[to - 1]);
+
+    const trips = routes.filter((route) => (route.date || "未填日期") === date);
+    const card = document.createElement("article");
+    card.className = "route-card";
+    if (trips.some(scheduleNeedsReview)) card.classList.add("review");
+    const head = document.createElement("div");
+    head.className = "route-card-head";
+    const day = document.createElement("strong");
+    day.textContent = date;
+    const resolved = resolveScheduleDate(date, range);
+    const week = document.createElement("span");
+    week.className = "week";
+    week.textContent = resolved ? `週${weekdays[resolved.getDay()]}` : "";
+    const who = document.createElement("span");
+    who.className = "who";
+    const contacts = [...new Set(trips.map((trip) => trip.contact).filter((name) => name && name !== "業務"))];
+    who.textContent = contacts.length ? `聯絡人 ${contacts.join("、")}` : "";
+    head.append(day, week, who);
+
+    const chain = document.createElement("div");
+    chain.className = "route-chain";
+    let previousTo = null;
+    trips.forEach((trip) => {
+      if (previousTo === null || previousTo !== trip.from) {
+        if (previousTo !== null) {
+          const gap = document.createElement("span");
+          gap.className = "route-gap";
+          gap.textContent = "⋯";
+          chain.appendChild(gap);
+        }
+        chain.appendChild(routeNode(trip.from));
+      }
+      chain.append(routeArrow(trip), routeNode(trip.to));
+      previousTo = trip.to;
+    });
+    card.append(head, chain);
+
+    const stay = describeDayStay(trips);
+    if (stay) {
+      const foot = document.createElement("div");
+      foot.className = "route-foot";
+      foot.textContent = stay;
+      card.appendChild(foot);
+    }
+    box.appendChild(card);
+    lastPlace = trips[trips.length - 1].to || lastPlace;
+  });
+
+  // Remaining days of the range after the last trip.
+  const lastIndex = labels.indexOf(dates[dates.length - 1]);
+  if (lastIndex >= 0 && lastIndex < labels.length - 1) addIdle(labels[lastIndex + 1], labels[labels.length - 1]);
 }

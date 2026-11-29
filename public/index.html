@@ -170,12 +170,15 @@
                 <label for="instrumentSelect"><h2>儀器路線</h2></label>
                 <select id="instrumentSelect" class="pill-select"><option value="">請先匯入行程</option></select>
               </div>
-              <p id="trackingSummary" class="muted">調度次數：0次｜借用次數：0次</p>
-              <table class="tracking-table">
-                <thead><tr><th>日期</th><th>起點</th><th>終點</th><th>動作</th><th>時間</th><th>聯絡人</th></tr></thead>
-                <tbody id="trackingBody"><tr class="empty-row"><td colspan="6">點左邊一台儀器看路線。</td></tr></tbody>
+              <p id="trackingSummary" class="muted">點一台儀器看路線。</p>
+              <div id="routeCards" class="route-cards"></div>
+              <table class="tracking-table visually-hidden" aria-hidden="true">
+                <tbody id="trackingBody"></tbody>
               </table>
+              <details class="route-text">
+                <summary>路線文字（可複製）</summary>
               <textarea id="trackingText" class="tracking-text" readonly aria-label="路線文字"></textarea>
+              </details>
             </section>
             <section class="card">
               <h2>每週借用統計</h2>

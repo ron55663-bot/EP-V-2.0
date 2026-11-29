@@ -360,3 +360,30 @@ body.logged-out .app-shell { visibility: hidden; }
   .line-aside .aside-head { grid-column: 1 / -1; }
   .schedule-table { min-width: 1180px; }
 }
+
+/* 儀器路線：每天一張卡 */
+.route-cards { display: flex; flex-direction: column; gap: 10px; }
+.route-card { border: 1px solid var(--line); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 10px; background: #fff; }
+.route-card.review { border-color: var(--warn); background: #fffdf9; }
+.route-card-head { display: flex; align-items: baseline; gap: 8px; }
+.route-card-head strong { font-family: "Manrope", sans-serif; font-size: 15px; }
+.route-card-head .week { font-size: 12px; color: var(--faint); }
+.route-card-head .who { margin-left: auto; font-size: 12px; color: var(--muted); text-align: right; }
+.route-chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 4px; }
+.route-node { padding: 6px 10px; border-radius: 10px; font-size: 13px; white-space: nowrap; background: #f2f4f7; color: #4a5566; }
+.route-node.north { background: var(--north-soft); color: var(--north-ink); font-weight: 700; font-size: 14px; }
+.route-node.south { background: var(--south-soft); color: var(--south-ink); font-weight: 700; font-size: 14px; }
+.route-node.review { background: #fff; box-shadow: inset 0 0 0 2px var(--warn); color: var(--south-ink); font-weight: 700; }
+.route-arrow { display: inline-flex; flex-direction: column; align-items: center; min-width: 54px; gap: 1px; }
+.route-arrow b { font-family: "Manrope", sans-serif; font-size: 12px; color: var(--north-ink); }
+.route-arrow small { font-size: 11px; color: var(--faint); }
+.route-arrow i { position: relative; display: block; width: 100%; height: 2px; background: var(--north); }
+.route-arrow i::after { content: ""; position: absolute; right: -1px; top: -4px; border-left: 7px solid var(--north); border-top: 5px solid transparent; border-bottom: 5px solid transparent; }
+.route-arrow.back b { color: #4a5566; }
+.route-arrow.back i { background: #97a1ae; }
+.route-arrow.back i::after { border-left-color: #97a1ae; }
+.route-gap { color: var(--faint); padding: 0 4px; }
+.route-foot { font-size: 12px; color: var(--muted); }
+.route-idle { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--faint); }
+.route-idle::before, .route-idle::after { content: ""; flex: 1; height: 1px; background: repeating-linear-gradient(90deg, #d5dbe2 0 4px, transparent 4px 8px); }
+.route-text summary { margin-top: 4px; }
