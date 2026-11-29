@@ -61,6 +61,10 @@
               <span aria-hidden="true">–</span>
               <label>結束<input id="rangeEnd" type="date"></label>
             </div>
+            <button id="sheetImportBtn" type="button" class="ghost-btn">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5l2 2M20 12a8 8 0 0 1-14 5l-2-2M20 4v5h-5M4 20v-5h5"/></svg>
+              從試算表匯入
+            </button>
             <div class="segmented" role="group" aria-label="顯示區域" id="regionSeg">
               <button type="button" data-region="all" aria-pressed="true">全區</button>
               <button type="button" data-region="north" aria-pressed="false">北區</button>
@@ -71,10 +75,6 @@
               <option value="north">北區</option>
               <option value="south">中南區</option>
             </select>
-            <button id="sheetImportBtn" type="button" class="ghost-btn">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5l2 2M20 12a8 8 0 0 1-14 5l-2-2M20 4v5h-5M4 20v-5h5"/></svg>
-              從試算表匯入
-            </button>
             <button id="shareEditBtn" type="button" class="primary-btn desk-only">分享排程</button>
           </div>
         </header>
