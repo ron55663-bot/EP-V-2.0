@@ -1,7 +1,7 @@
 // 地點清單（V3.1.0）：讓使用者在 App 內把新醫院／寄送點設成北區或中南區，所有人共用。
 // GET 讀取清單與最近的修改紀錄；POST 新增、修改或刪除。全部需要登入。
 // 存在 Netlify Blobs（store: schedule-places, key: places-v1），不動 Google Sheet。
-import { getStore } from "@netlify/blobs";
+import { openStore } from "../shared/blobs.mjs";
 import { requireLogin } from "../shared/auth.mjs";
 
 const STORE_NAME = "schedule-places";
@@ -14,12 +14,12 @@ const MAX_LOG = 200;
 export async function handler(event) {
   const denied = requireLogin(event, jsonResponse);
   if (denied) return denied;
-  if (!isBlobConfigured()) {
+  const store = openStore(event, STORE_NAME);
+  if (!store) {
     return jsonResponse(503, { code: "PLACES_STORAGE_NOT_CONFIGURED", error: "地點清單暫時無法使用，請稍後再試。" });
   }
 
   try {
-    const store = getPlacesStore();
     if (event.httpMethod === "GET") {
       const doc = await readDoc(store);
       return jsonResponse(200, { places: doc.places, log: doc.log.slice(-50).reverse() });
@@ -91,19 +91,6 @@ async function readDoc(store) {
   } catch {
     return { places: [], log: [] };
   }
-}
-
-function getPlacesStore() {
-  const siteID = process.env.NETLIFY_SITE_ID || process.env.SITE_ID;
-  const token = process.env.NETLIFY_BLOBS_TOKEN || process.env.NETLIFY_AUTH_TOKEN;
-  return getStore({ name: STORE_NAME, siteID, token });
-}
-
-function isBlobConfigured() {
-  return Boolean(
-    (process.env.NETLIFY_SITE_ID || process.env.SITE_ID) &&
-    (process.env.NETLIFY_BLOBS_TOKEN || process.env.NETLIFY_AUTH_TOKEN)
-  );
 }
 
 function jsonResponse(statusCode, data) {

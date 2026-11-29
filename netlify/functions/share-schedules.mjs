@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { getStore } from "@netlify/blobs";
+import { openStore } from "../shared/blobs.mjs";
 import { requireLogin } from "../shared/auth.mjs";
 
 const STORE_NAME = "schedule-shares";
@@ -15,11 +15,9 @@ export async function handler(event) {
 }
 
 async function createShare(event) {
-  if (!isBlobConfigured()) {
-    console.error("Share save failed: Netlify Blobs environment is not configured.", {
-      hasSiteID: Boolean(process.env.NETLIFY_SITE_ID || process.env.SITE_ID),
-      hasToken: Boolean(process.env.NETLIFY_BLOBS_TOKEN || process.env.NETLIFY_AUTH_TOKEN)
-    });
+  const store = openStore(event, STORE_NAME);
+  if (!store) {
+    console.error("Share save failed: no Netlify Blobs context.");
     return jsonResponse(503, {
       code: "SHARE_STORAGE_NOT_CONFIGURED",
       error: "分享功能尚未啟用，請稍後再試。"
@@ -44,7 +42,6 @@ async function createShare(event) {
 
   const id = createShareId();
   try {
-    const store = getShareStore();
     await store.set(id, JSON.stringify({
       payload: parsed.payload,
       createdAt: new Date().toISOString()
@@ -61,11 +58,9 @@ async function createShare(event) {
 }
 
 async function readShare(event) {
-  if (!isBlobConfigured()) {
-    console.error("Share read failed: Netlify Blobs environment is not configured.", {
-      hasSiteID: Boolean(process.env.NETLIFY_SITE_ID || process.env.SITE_ID),
-      hasToken: Boolean(process.env.NETLIFY_BLOBS_TOKEN || process.env.NETLIFY_AUTH_TOKEN)
-    });
+  const store = openStore(event, STORE_NAME);
+  if (!store) {
+    console.error("Share read failed: no Netlify Blobs context.");
     return jsonResponse(503, {
       code: "SHARE_STORAGE_NOT_CONFIGURED",
       error: "分享功能尚未啟用，請稍後再試。"
@@ -79,7 +74,6 @@ async function readShare(event) {
 
   let raw;
   try {
-    const store = getShareStore();
     raw = await store.get(id);
   } catch (error) {
     console.error("Share read failed:", error?.message || error);
@@ -100,19 +94,6 @@ async function readShare(event) {
 
 function createShareId() {
   return randomBytes(9).toString("base64url");
-}
-
-function getShareStore() {
-  const siteID = process.env.NETLIFY_SITE_ID || process.env.SITE_ID;
-  const token = process.env.NETLIFY_BLOBS_TOKEN || process.env.NETLIFY_AUTH_TOKEN;
-  return getStore({ name: STORE_NAME, siteID, token });
-}
-
-function isBlobConfigured() {
-  return Boolean(
-    (process.env.NETLIFY_SITE_ID || process.env.SITE_ID) &&
-    (process.env.NETLIFY_BLOBS_TOKEN || process.env.NETLIFY_AUTH_TOKEN)
-  );
 }
 
 function jsonResponse(statusCode, data) {
