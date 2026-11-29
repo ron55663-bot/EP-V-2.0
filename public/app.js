@@ -991,12 +991,7 @@ function renderPhoneList() {
   const appendItems = (indexes) => indexes.forEach((index) => {
     const hint = hints.find((item) => item.indexes.includes(index));
     if (hint && !hintShown.has(hint)) {
-      const card = document.createElement("div");
-      card.className = "hint-card";
-      const label = document.createElement("strong");
-      label.textContent = "可併成一趟";
-      card.append(label, document.createTextNode(hint.text));
-      phoneList.appendChild(card);
+      phoneList.appendChild(createHintButton(hint, "hint-card"));
       hintShown.add(hint);
     }
     const item = createPhoneItem(index);
@@ -1187,11 +1182,30 @@ function createConsolidationHintRow(hint) {
   row.className = "consolidate-hint";
   const cell = document.createElement("td");
   cell.colSpan = 12;
-  const label = document.createElement("strong");
-  label.textContent = "可併成一趟";
-  cell.append(label, document.createTextNode(hint.text));
+  cell.appendChild(createHintButton(hint, "hint-inline"));
   row.appendChild(cell);
   return row;
+}
+
+// Tapping a 可併成一趟 hint outlines every trip of the group and scrolls to them one after another.
+const hintCursors = new Map();
+function createHintButton(hint, className) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = `hint-button ${className}`;
+  const label = document.createElement("strong");
+  label.textContent = "可併成一趟";
+  const action = document.createElement("span");
+  action.className = "hint-action";
+  action.textContent = `點這裡標出這 ${hint.indexes.length} 筆`;
+  button.append(label, document.createTextNode(hint.text), action);
+  const key = hint.indexes.join(",");
+  button.addEventListener("click", () => {
+    const cursor = hintCursors.get(key) || 0;
+    hintCursors.set(key, cursor + 1);
+    jumpToSchedule(hint.indexes[cursor % hint.indexes.length], hint.indexes);
+  });
+  return button;
 }
 
 function createRegionDivider(region) {
