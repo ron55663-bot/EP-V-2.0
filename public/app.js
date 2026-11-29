@@ -94,6 +94,15 @@ let highlightedIndexes = new Set();
 let highlightTimer = null;
 let mergeAlertCursor = 0;
 const PHONE_ORDER_KEY = "ep-schedule-phone-order-v1";
+const DESK_ORDER_KEY = "ep-schedule-desk-order-v1";
+let deskOrder = (() => {
+  try {
+    const saved = localStorage.getItem(DESK_ORDER_KEY);
+    return saved === "time" || saved === "route" ? saved : "region";
+  } catch {
+    return "region";
+  }
+})();
 let phoneOrder = (() => {
   try {
     return localStorage.getItem(PHONE_ORDER_KEY) === "route" ? "route" : "time";
@@ -678,22 +687,35 @@ function renderTableRows() {
     return;
   }
 
+  document.querySelectorAll("#deskOrderSeg [data-order]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.order === deskOrder));
+  });
+  const byDay = deskOrder !== "region" ? orderByDay(visibleIndexes, deskOrder) : null;
+  const rowIndexes = byDay ? byDay.order : visibleIndexes;
   let previousRegion = "";
+  let previousDay = null;
   let companyDividerShown = false;
   const hints = buildConsolidationHints();
   const hintMemberIndexes = new Set(hints.flatMap((hint) => hint.indexes));
   const hintShown = new Set();
-  visibleIndexes.forEach((index) => {
+  rowIndexes.forEach((index) => {
     const schedule = schedules[index];
-    if (schedule.delivery === "company" && !companyDividerShown) {
-      scheduleBody.appendChild(createCompanyDeliveryDivider());
-      companyDividerShown = true;
-      previousRegion = "";
-    }
+    if (byDay) {
+      if (schedule.date !== previousDay) {
+        scheduleBody.appendChild(createDayDivider(schedule.date));
+        previousDay = schedule.date;
+      }
+    } else {
+      if (schedule.delivery === "company" && !companyDividerShown) {
+        scheduleBody.appendChild(createCompanyDeliveryDivider());
+        companyDividerShown = true;
+        previousRegion = "";
+      }
 
-    if (schedule.delivery !== "company" && schedule.region !== previousRegion) {
-      scheduleBody.appendChild(createRegionDivider(schedule.region));
-      previousRegion = schedule.region;
+      if (schedule.delivery !== "company" && schedule.region !== previousRegion) {
+        scheduleBody.appendChild(createRegionDivider(schedule.region));
+        previousRegion = schedule.region;
+      }
     }
 
     const hint = hints.find((item) => item.indexes.includes(index));
@@ -706,6 +728,7 @@ function renderTableRows() {
     row.dataset.index = String(index);
     if (hintMemberIndexes.has(index)) row.classList.add("consolidate-member");
     if (highlightedIndexes.has(index)) row.classList.add("flash");
+    if (byDay?.continues.has(index)) row.classList.add("chained");
     const needsReview = scheduleNeedsReview(schedule);
     if (needsReview) {
       row.classList.add("needs-review");
@@ -1102,7 +1125,7 @@ function updateSummaryText(visibleCount) {
   const consolidateCount = buildConsolidationHints().length;
   const filterLabel = getScheduleFilterLabel();
   const filterText = scheduleRegionFilter.value === "all" ? "" : `，目前顯示 ${filterLabel} ${visibleCount} 筆`;
-  summaryText.textContent = `共 ${schedules.length} 筆，北區 ${northCount} 筆，中南區 ${southCount} 筆，公司物流自送 ${companyCount} 筆${reviewCount ? `，待確認 ${reviewCount} 筆` : ""}${consolidateCount ? `，可併成一趟 ${consolidateCount} 組` : ""}${filterText}；表格依日期與區域排序`;
+  summaryText.textContent = `共 ${schedules.length} 筆，北區 ${northCount} 筆，中南區 ${southCount} 筆，公司物流自送 ${companyCount} 筆${reviewCount ? `，待確認 ${reviewCount} 筆` : ""}${consolidateCount ? `，可併成一趟 ${consolidateCount} 組` : ""}${filterText}；表格${deskOrder === "time" ? "依日期與時間" : deskOrder === "route" ? "依日期與路線" : "依日期與區域"}排序`;
 }
 
 // 同一天、起點與終點相同、動作相同的多趟運送（儀器、時間可以不同）：
@@ -3332,5 +3355,56 @@ document.querySelectorAll("#phoneOrderSeg [data-order]").forEach((button) => {
     }
     expandedPhoneIndex = -1;
     renderPhoneList();
+  });
+});
+
+
+// 電腦版「時間順序／依路線」：依日期分段，每天內照時間或串接路線。
+function orderByDay(indexes, mode) {
+  const labels = getRangeDays().map(monthDayLabel);
+  const dayRank = (date) => {
+    const rank = labels.indexOf(date);
+    return rank >= 0 ? rank : labels.length + 1;
+  };
+  const days = [...new Set(indexes.map((index) => schedules[index].date))]
+    .sort((a, b) => dayRank(a) - dayRank(b) || compareDate(a, b));
+  const order = [];
+  const continues = new Set();
+  days.forEach((date) => {
+    const timeOrdered = indexes
+      .filter((index) => schedules[index].date === date)
+      .sort((a, b) => getTimeSortValue(schedules[a].time) - getTimeSortValue(schedules[b].time) || a - b);
+    if (mode === "route") {
+      const chained = chainByRoute(timeOrdered);
+      order.push(...chained.order);
+      chained.continues.forEach((index) => continues.add(index));
+    } else {
+      order.push(...timeOrdered);
+    }
+  });
+  return { order, continues };
+}
+
+function createDayDivider(date) {
+  const row = document.createElement("tr");
+  row.className = "region-divider day-divider";
+  const cell = document.createElement("td");
+  cell.colSpan = 12;
+  const resolved = resolveScheduleDate(date, getSelectedDateRange());
+  const weekdays = ["日", "一", "二", "三", "四", "五", "六"];
+  cell.textContent = date ? `${date}${resolved ? `（${weekdays[resolved.getDay()]}）` : ""}` : "日期未填";
+  row.appendChild(cell);
+  return row;
+}
+
+document.querySelectorAll("#deskOrderSeg [data-order]").forEach((button) => {
+  button.addEventListener("click", () => {
+    deskOrder = button.dataset.order;
+    try {
+      localStorage.setItem(DESK_ORDER_KEY, deskOrder);
+    } catch {
+      // Falls back to 依區域 next visit.
+    }
+    renderTableRows();
   });
 });

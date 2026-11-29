@@ -403,3 +403,8 @@ body.logged-out .app-shell { visibility: hidden; }
 .list-order button { font-size: 12px; padding: 7px 10px; }
 .m-item.chained { position: relative; margin-left: 20px; }
 .m-item.chained::before { content: ""; position: absolute; left: -12px; top: -14px; bottom: 50%; width: 10px; border-left: 2px solid #b8c4d2; border-bottom: 2px solid #b8c4d2; border-bottom-left-radius: 8px; }
+
+.desk-order { align-self: flex-start; }
+.day-divider td { color: var(--ink); background: #f2f4f7; }
+.schedule-table tr.chained td:first-child { position: relative; padding-left: 26px; }
+.schedule-table tr.chained td:first-child::before { content: ""; position: absolute; left: 10px; top: -8px; height: 50%; width: 10px; border-left: 2px solid #b8c4d2; border-bottom: 2px solid #b8c4d2; border-bottom-left-radius: 8px; }
