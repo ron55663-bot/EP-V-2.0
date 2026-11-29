@@ -90,6 +90,9 @@ let customPlaces = [];
 let placesLog = [];
 let selectedPhoneDay = "";
 let phoneDayChosenByUser = false;
+let highlightedIndexes = new Set();
+let highlightTimer = null;
+let mergeAlertCursor = 0;
 let expandedPhoneIndex = -1;
 let networkStarted = false;
 
@@ -694,6 +697,7 @@ function renderTableRows() {
     const row = rowTemplate.content.firstElementChild.cloneNode(true);
     row.dataset.index = String(index);
     if (hintMemberIndexes.has(index)) row.classList.add("consolidate-member");
+    if (highlightedIndexes.has(index)) row.classList.add("flash");
     const needsReview = scheduleNeedsReview(schedule);
     if (needsReview) {
       row.classList.add("needs-review");
@@ -819,10 +823,19 @@ function renderAlerts() {
   const review = [...visible].filter((index) => scheduleNeedsReview(schedules[index]));
   const hints = buildConsolidationHints().filter((hint) => hint.indexes.some((index) => visible.has(index)));
   if (review.length) {
-    alertsBar.appendChild(createAlertChip(`醫院待確認 ${review.length} 筆`, "chip-warn", () => jumpToSchedule(review[0])));
+    let reviewCursor = 0;
+    alertsBar.appendChild(createAlertChip(`醫院待確認 ${review.length} 筆`, "chip-warn", () => {
+      const target = review[reviewCursor % review.length];
+      reviewCursor += 1;
+      jumpToSchedule(target, [target]);
+    }));
   }
   if (hints.length) {
-    alertsBar.appendChild(createAlertChip(`可併成一趟 ${hints.length} 組`, "chip-merge", () => jumpToSchedule(hints[0].indexes[0])));
+    alertsBar.appendChild(createAlertChip(`可併成一趟 ${hints.length} 組${hints.length > 1 ? "（點一下看下一組）" : ""}`, "chip-merge", () => {
+      const hint = hints[mergeAlertCursor % hints.length];
+      mergeAlertCursor += 1;
+      jumpToSchedule(hint.indexes[0], hint.indexes);
+    }));
   }
 }
 
@@ -839,20 +852,27 @@ function isPhoneLayout() {
   return Boolean(window.matchMedia?.("(max-width: 760px)").matches);
 }
 
-function jumpToSchedule(index) {
+// Scroll to a schedule and outline it (and the rest of its group) for a few seconds.
+function jumpToSchedule(index, highlight = [index]) {
   const schedule = schedules[index];
   if (!schedule) return;
+  highlightedIndexes = new Set(highlight);
+  clearTimeout(highlightTimer);
   if (isPhoneLayout()) {
     selectedPhoneDay = schedule.date || "";
     phoneDayChosenByUser = true;
-    expandedPhoneIndex = index;
+    expandedPhoneIndex = highlight.length === 1 ? index : -1;
     renderPhoneList();
     phoneList.querySelector(`[data-m-index="${index}"]`)?.scrollIntoView?.({ block: "center", behavior: "smooth" });
-    return;
+  } else {
+    renderTableRows();
+    const row = scheduleBody.querySelector(`tr[data-index="${index}"]`);
+    row?.scrollIntoView?.({ block: "center", behavior: "smooth" });
   }
-  const row = scheduleBody.querySelector(`tr[data-index="${index}"]`);
-  row?.scrollIntoView?.({ block: "center", behavior: "smooth" });
-  row?.querySelector("input")?.focus({ preventScroll: true });
+  highlightTimer = setTimeout(() => {
+    highlightedIndexes = new Set();
+    document.querySelectorAll(".flash").forEach((element) => element.classList.remove("flash"));
+  }, 6000);
 }
 
 // ---------- Phone: day strip + compact list ----------
@@ -918,7 +938,10 @@ function renderPhoneList() {
     phoneList.innerHTML = '<p class="phone-empty">匯入正式資料後，這裡會顯示行程。</p>';
     return;
   }
-  const dayIndexes = visibleIndexes.filter((index) => schedules[index].date === selectedPhoneDay);
+  // Phone list: one day, in time order (trips without a time go last).
+  const dayIndexes = visibleIndexes
+    .filter((index) => schedules[index].date === selectedPhoneDay)
+    .sort((a, b) => getTimeSortValue(schedules[a].time) - getTimeSortValue(schedules[b].time) || a - b);
   const undated = visibleIndexes.filter((index) => !labels.includes(schedules[index].date));
   if (!dayIndexes.length) {
     const empty = document.createElement("p");
@@ -957,6 +980,7 @@ function createPhoneItem(index) {
   const expanded = expandedPhoneIndex === index;
   const item = document.createElement("article");
   item.className = "m-item";
+  if (highlightedIndexes.has(index)) item.classList.add("flash");
   item.dataset.mIndex = String(index);
 
   const row = document.createElement("button");
@@ -966,20 +990,28 @@ function createPhoneItem(index) {
   const tag = document.createElement("span");
   tag.className = `tag tag-${schedule.region === "north" ? "north" : schedule.region === "south" ? "south" : "unknown"}`;
   tag.textContent = schedule.region === "north" ? "北" : schedule.region === "south" ? "中南" : "待確認";
-  const code = document.createElement("span");
-  code.className = "code";
-  code.textContent = schedule.instruments || "未填";
-  const short = document.createElement("span");
-  short.className = "short";
-  const place = schedule.action === "取回" ? schedule.from : schedule.to;
-  short.textContent = [schedule.time, schedule.action, place].filter(Boolean).join(" ");
+  const body = document.createElement("span");
+  body.className = "body";
+  const top = document.createElement("span");
+  top.className = "top";
   if (scheduleNeedsReview(schedule)) {
     const mark = document.createElement("span");
     mark.className = "review";
     mark.textContent = "！";
-    short.prepend(mark);
+    top.appendChild(mark);
   }
-  row.append(tag, code, short);
+  const when = document.createElement("span");
+  when.className = "when";
+  when.textContent = [schedule.time, schedule.action].filter(Boolean).join(" ") || "時間未填";
+  const routeText = document.createElement("span");
+  routeText.className = "route";
+  routeText.textContent = `${schedule.from || "未填"} → ${schedule.to || "未填"}`;
+  top.append(when, routeText);
+  const code = document.createElement("span");
+  code.className = "code";
+  code.textContent = schedule.instruments || "儀器未填";
+  body.append(top, code);
+  row.append(tag, body);
   row.insertAdjacentHTML("beforeend", expanded
     ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>'
     : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>');

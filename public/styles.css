@@ -185,11 +185,15 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .phone-group-title { margin: 14px 0 4px; font-size: 12px; font-weight: 700; color: var(--muted); }
 .m-item { border-bottom: 1px solid var(--line-soft); }
 .m-row {
-  width: 100%; min-height: 50px; border: 0; background: transparent; padding: 0; cursor: pointer; text-align: left;
-  display: grid; grid-template-columns: 44px 76px minmax(0, 1fr) 18px; align-items: center; gap: 8px;
+  width: 100%; min-height: 56px; border: 0; background: transparent; padding: 10px 0; cursor: pointer; text-align: left;
+  display: grid; grid-template-columns: 40px minmax(0, 1fr) 16px; align-items: center; gap: 10px;
 }
-.m-row .code { font-family: "Manrope", sans-serif; font-weight: 700; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.m-row .short { font-size: 13px; color: #4a5566; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-row .tag { align-self: start; margin-top: 2px; font-size: 11px; padding: 2px 0; }
+.m-row .body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.m-row .top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.m-row .when { font-family: "Manrope", "Noto Sans TC", sans-serif; font-weight: 700; font-size: 14px; white-space: nowrap; }
+.m-row .route { font-size: 14px; color: var(--ink); }
+.m-row .code { font-family: "Manrope", "Noto Sans TC", sans-serif; font-size: 12px; font-weight: 500; color: #4a5566; line-height: 1.5; word-break: break-word; }
 .m-row .review { color: var(--warn); font-weight: 700; }
 .m-row svg { color: #97a1ae; width: 14px; height: 14px; }
 .tag { display: inline-block; font-size: 11px; font-weight: 700; color: #fff; border-radius: 6px; padding: 2px 6px; text-align: center; }
@@ -387,3 +391,10 @@ body.logged-out .app-shell { visibility: hidden; }
 .route-idle { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--faint); }
 .route-idle::before, .route-idle::after { content: ""; flex: 1; height: 1px; background: repeating-linear-gradient(90deg, #d5dbe2 0 4px, transparent 4px 8px); }
 .route-text summary { margin-top: 4px; }
+
+/* 點提醒後跳到的那幾筆：醒目外框，6 秒後消失 */
+.schedule-table tr.flash td { background: #fff4e0; box-shadow: inset 0 3px 0 var(--warn), inset 0 -3px 0 var(--warn); }
+.schedule-table tr.flash td:first-child { box-shadow: inset 3px 3px 0 var(--warn), inset 0 -3px 0 var(--warn); }
+.schedule-table tr.flash td:last-child { box-shadow: inset -3px 3px 0 var(--warn), inset 0 -3px 0 var(--warn); }
+.m-item.flash { margin: 4px -8px; padding: 0 8px; border-radius: 14px; border: 3px solid var(--warn); background: #fff4e0; }
+.chip-merge, .chip-warn { min-height: 36px; }
