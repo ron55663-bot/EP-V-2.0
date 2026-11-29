@@ -764,7 +764,7 @@ function createReviewButton(index, readOnly) {
   warning.addEventListener("click", () => {
     schedules[index].warningAcknowledged = true;
     schedules[index].parseWarning = false;
-    hasLocalEdits = true;
+    markUserEdit();
     saveAppState();
     markCollaborationDirty();
     renderTable();
@@ -790,7 +790,7 @@ function bindScheduleFields(root, index, readOnly) {
         const phone = syncContactPhone(schedules[index], field.value);
         if (phoneField) phoneField.value = phone;
       }
-      hasLocalEdits = true;
+      markUserEdit();
       saveAppState();
       markCollaborationDirty();
       renderOutputs();
@@ -826,7 +826,7 @@ function bindScheduleFields(root, index, readOnly) {
       if (!window.confirm("刪除這筆行程？（只刪 App 裡的，Sheet 不會變）")) return;
       schedules.splice(index, 1);
       expandedPhoneIndex = -1;
-      hasLocalEdits = true;
+      markUserEdit();
       saveAppState();
       markCollaborationDirty();
       renderTable();
@@ -850,6 +850,7 @@ function renderTitles() {
 
 function renderAlerts() {
   alertsBar.innerHTML = "";
+  document.getElementById("syncBanner").hidden = !(hasLocalEdits && schedules.length);
   const visible = new Set(getVisibleScheduleIndexes());
   const review = [...visible].filter((index) => scheduleNeedsReview(schedules[index]));
   const hints = buildConsolidationHints().filter((hint) => hint.indexes.some((index) => visible.has(index)));
@@ -1469,6 +1470,7 @@ async function importFromGoogleSheet(options = {}) {
     rawInput.value = recordsToRawText(data.records || []);
     schedules = parseInput(rawInput.value);
     hasLocalEdits = false;
+    syncReminderShown = false;
     phoneDayChosenByUser = false;
     expandedPhoneIndex = -1;
     saveAppState();
@@ -3408,3 +3410,26 @@ document.querySelectorAll("#deskOrderSeg [data-order]").forEach((button) => {
     renderTableRows();
   });
 });
+
+
+// ---------- 提醒：App 內的修改不會回寫 Google 表單 ----------
+
+let syncReminderShown = false;
+
+function markUserEdit() {
+  hasLocalEdits = true;
+  document.getElementById("syncBanner").hidden = false;
+  if (syncReminderShown) return;
+  syncReminderShown = true;
+  const dialog = document.getElementById("syncDialog");
+  if (typeof dialog.showModal === "function") dialog.showModal();
+  else dialog.setAttribute("open", "");
+}
+
+function closeSyncDialog() {
+  const dialog = document.getElementById("syncDialog");
+  if (typeof dialog.close === "function") dialog.close();
+  else dialog.removeAttribute("open");
+}
+
+document.getElementById("syncConfirmBtn").addEventListener("click", closeSyncDialog);

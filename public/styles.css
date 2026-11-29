@@ -408,3 +408,10 @@ body.logged-out .app-shell { visibility: hidden; }
 .day-divider td { color: var(--ink); background: #f2f4f7; }
 .schedule-table tr.chained td:first-child { position: relative; padding-left: 26px; }
 .schedule-table tr.chained td:first-child::before { content: ""; position: absolute; left: 10px; top: -8px; height: 50%; width: 10px; border-left: 2px solid #b8c4d2; border-bottom: 2px solid #b8c4d2; border-bottom-left-radius: 8px; }
+
+/* App 內修改未同步到 Google 表單的提醒 */
+.sync-banner { margin: 0; display: flex; align-items: flex-start; gap: 8px; padding: 10px 14px; border-radius: 12px; background: var(--warn-soft); color: var(--south-ink); font-size: 13px; line-height: 1.6; }
+.sync-banner svg { margin-top: 2px; color: var(--warn); }
+.sync-banner a { color: var(--south-ink); font-weight: 700; }
+.sync-text { margin: 10px 0 0; font-size: 14px; line-height: 1.7; color: #4a5566; }
+.sync-text strong { color: var(--ink); }
