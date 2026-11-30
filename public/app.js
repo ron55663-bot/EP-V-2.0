@@ -416,7 +416,9 @@ function parseBlock(block, index) {
   const contactLine = block.lines.find((line) => line.startsWith("聯絡人_")) || "";
   const instrumentLine = block.lines.find((line) => line.startsWith("儀器_")) || "";
   const route = parseRoute(routeLine);
-  if (route.missingOrigin) return null;
+  // 「至X」沒有起點：沒有動作也沒有時間時，是「仍在 X」的標記（例如連續幾天在展場），略過；
+  // 有送達／取回或時間時是真正的一趟，保留下來、起點空白，列為待確認，不可直接丟掉。
+  if (route.missingOrigin && !route.action && !route.time) return null;
 
   const contact = parseContact(contactLine);
   const instruments = instrumentLine.replace(/^儀器_/, "").trim();
@@ -435,8 +437,8 @@ function parseBlock(block, index) {
     contactEntries: contact.entries,
     instruments,
     region,
-    delivery: classifyDelivery(instruments),
-    parseWarning: route.joinedNumericPlaceTime
+    delivery: route.shipping ? "ship" : classifyDelivery(instruments),
+    parseWarning: route.joinedNumericPlaceTime || route.missingOrigin
   };
 }
 
@@ -482,6 +484,8 @@ function parseRoute(line) {
       .replace(/(隔日送達|送達|抵達|到達|取回)(\d{3,4})/g, "$1")
       .replace(/(\d{3,4})(隔日送達|送達|抵達|到達|取回)/g, "$2");
   }
+  const isShipping = /寄送/.test(clean);
+  clean = clean.replace(/寄送/g, "");
   clean = clean
     .replace(/備取\d*:?[^至送取抵到]*/g, "")
     .replace(/隔日送達|送達|抵達|到達|取回/g, "");
@@ -490,10 +494,11 @@ function parseRoute(line) {
   const from = separatorIndex >= 0 ? clean.slice(0, separatorIndex) : clean;
   const to = separatorIndex >= 0 ? clean.slice(separatorIndex + 1) : "";
   return {
-    from: from || "未辨識",
+    from: separatorIndex === 0 ? "" : from || "未辨識",
     to: to || "未辨識",
     time,
     note: noteInfo.note,
+    shipping: isShipping,
     action,
     missingOrigin: separatorIndex === 0,
     joinedNumericPlaceTime
@@ -653,9 +658,9 @@ function placeMatchesList(value, places) {
 
 function scheduleNeedsReview(schedule) {
   if (schedule.warningAcknowledged) return false;
+  // 區域只看起點：終點不一定和起點同區，終點不在地點清單不用待確認。
   return Boolean(schedule.parseWarning) ||
-    classifyRegion(schedule.from) === "unknown" ||
-    classifyRegion(schedule.to) === "unknown";
+    classifyRegion(schedule.from) === "unknown";
 }
 
 function classifyDelivery(instruments) {
@@ -856,7 +861,7 @@ function renderAlerts() {
   const hints = buildConsolidationHints().filter((hint) => hint.indexes.some((index) => visible.has(index)));
   if (review.length) {
     let reviewCursor = 0;
-    alertsBar.appendChild(createAlertChip(`醫院待確認 ${review.length} 筆`, "chip-warn", () => {
+    alertsBar.appendChild(createAlertChip(`待確認 ${review.length} 筆`, "chip-warn", () => {
       const target = review[reviewCursor % review.length];
       reviewCursor += 1;
       jumpToSchedule(target, [target]);
@@ -2868,11 +2873,12 @@ function formatTraditionalSchedule(item) {
   const warning = scheduleNeedsReview(item) ? "❗️ " : "";
   const contact = item.contact || "業務";
   const contactLine = `聯絡人_ @${contact}${item.phone ? `_${item.phone}` : ""}`;
+  const from = item.from || "（起點未填）";
   const route = item.delivery === "ship"
-    ? `${item.from} 寄送 ${item.to}`
+    ? `${from} 寄送 ${item.to}`
     : item.action === "取回"
-    ? `${item.from}${suffix} 至 ${item.to}`
-    : `${item.from} 至 ${item.to}${suffix}`;
+    ? `${from}${suffix} 至 ${item.to}`
+    : `${from} 至 ${item.to}${suffix}`;
   const lines = [
     `${warning}${route}`,
     contactLine,
@@ -2885,11 +2891,12 @@ function formatTraditionalSchedule(item) {
 function formatModernSchedule(item) {
   const suffix = formatTimeAction(item);
   const warning = scheduleNeedsReview(item) ? "❗️ " : "";
+  const from = item.from || "（起點未填）";
   const route = item.delivery === "ship"
-    ? `${item.from} 寄送 ${item.to}`
+    ? `${from} 寄送 ${item.to}`
     : item.action === "取回"
-    ? `${item.from}${suffix} 至 ${item.to}`
-    : `${item.from} 至 ${item.to}${suffix}`;
+    ? `${from}${suffix} 至 ${item.to}`
+    : `${from} 至 ${item.to}${suffix}`;
   const lines = [
     `${warning}📍 ${route}`,
     `👤 聯絡人： @${item.contact || "業務"}`
@@ -2984,9 +2991,9 @@ async function setPlaceRegion(name, region, isSite) {
 }
 
 function unknownPlacesOf(schedule) {
-  return [schedule.from, schedule.to]
+  return [schedule.from]
     .map((value) => normalizeText(value).replace(/\s+/g, "").trim())
-    .filter((value, index, list) => value && value !== "未辨識" && list.indexOf(value) === index)
+    .filter((value) => value && value !== "未辨識")
     .filter((value) => classifyRegion(value) === "unknown" && !OFFICE_DESTINATIONS.has(value));
 }
 
@@ -3222,7 +3229,7 @@ const TOUR_STEPS = [
   { selector: "#sheetImportBtn", title: "自動匯入這週的試算表", text: "打開 App 會自動匯入。要重新抓最新資料，或改了日期範圍，就按這裡。" },
   { selector: "#regionSeg", title: "切換區域", text: "全區、北區、中南區切換顯示，LINE 訊息會分北區和中南區兩份。" },
   { selector: "#scheduleBody", phoneSelector: "#phoneList", title: "直接修改行程", text: "每一筆都可以直接改。手機上點一列展開，可以修改，也可以直接撥電話給聯絡人。" },
-  { selector: "#alertsBar", title: "提醒", text: "「醫院待確認」可以直接設定新醫院的區域；「可併成一趟」表示同路線有多趟，運送方式相同時可按「直接合併」，合併後記得回表單修改。點提醒會跳到那一筆。" },
+  { selector: "#alertsBar", title: "提醒", text: "「待確認」是起點不在地點清單（可直接設定區域）或起點沒填；「可併成一趟」表示同路線有多趟，運送方式相同時可按「直接合併」，合併後記得回表單修改。點提醒會跳到那一筆。" },
   { selector: "#shareEditBtn", phoneSelector: "#shareFab", title: "分享到 LINE", text: "改好後按這裡，會產生連結和日期。同事點連結登入後，可以看到你的修改並接著編輯。" },
   { selector: ".tab-btn[data-page='boardPage']", title: "儀器總覽", text: "看每台儀器這幾天在哪家醫院，點一台看完整路線。教學可以在「說明」重看。" }
 ];
