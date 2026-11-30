@@ -13,7 +13,7 @@ const RELEASE_NOTES = [
   "🎨 全新介面：排程、儀器總覽、說明三個分頁；手機改成精簡清單，點一下展開編輯、直接撥號。",
   "📍 新醫院或寄送點可以直接設定北區或中南區，所有人共用。",
   "🗺️ 儀器總覽：看每台儀器每天在哪裡，點一台看完整路線。",
-  "🚚 同路線多趟會提醒「可併成一趟」。"
+  "🚚 同路線多趟會提醒「可併成一趟」，運送方式相同時可以直接合併（記得回表單修改）。"
 ];
 
 const NORTH_PLACES = [
@@ -1125,7 +1125,8 @@ function updateSummaryText(visibleCount) {
 }
 
 // 同一天、起點與終點相同、動作相同的多趟運送（儀器、時間可以不同）：
-// 只提醒「可併成一趟」並建議時間，不在 App 內合併，修正仍在 Google Sheet 進行。
+// 提醒「可併成一趟」並建議時間。運送方式也相同時，可在 App 內直接合併（會先詢問）；
+// 合併只改 App 和分享連結，Google 表單仍需手動修改。
 const CONSOLIDATE_ACTIONS = new Set(["送達", "隔日送達", "取回"]);
 
 function buildConsolidationHints() {
@@ -1171,11 +1172,127 @@ function describeConsolidation(indexes) {
   if (deliveries.size > 1 && deliveries.has("cargo")) extras.push("改用物流貨運");
   if (contacts.length > 1) extras.push(`聯絡人 ${contacts.join("、")}`);
 
+  const times = new Set(items.map((item) => normalizeText(item.time || "").replace(/\s+/g, "")));
+  const mergeable = deliveries.size === 1;
+  const sameTime = times.size === 1;
+
   const text = `${first.date} ${first.from} → ${first.to} 有 ${items.length} 趟${first.action}（${parts.join("、")}），` +
     `建議併成一趟：${suggestedTime || "時間另定"} 一起${first.action} ${instruments.join("、") || "儀器"}` +
-    `${extras.length ? `，${extras.join("，")}` : ""}。請到 Sheet 修正。`;
-  return { indexes, text, suggestedTime, instruments };
+    `${extras.length ? `，${extras.join("，")}` : ""}。` +
+    (mergeable ? (sameTime ? "時間、運送方式都相同，可直接合併。" : "只有時間不同，可直接合併。") : "請到 Sheet 修正。");
+  return { indexes, text, suggestedTime, instruments, mergeable, sameTime };
 }
+
+// 合併一組行程：保留最早那筆，儀器、備註、聯絡人取聯集，時間用 time。回傳新的 schedules 陣列。
+function mergeScheduleGroup(list, indexes, time) {
+  const ordered = indexes
+    .slice()
+    .sort((a, b) => getTimeSortValue(list[a].time) - getTimeSortValue(list[b].time) || a - b);
+  const items = ordered.map((index) => list[index]);
+  const unique = (values) => [...new Set(values.map((value) => String(value || "").trim()).filter(Boolean))];
+  const names = unique(items.flatMap((item) => splitContactNames(item.contact || "")));
+  const realNames = names.filter((name) => name !== "業務");
+  const entries = [];
+  items.forEach((item) => (item.contactEntries || []).forEach((entry) => {
+    if (entry?.name && !entries.some((known) => known.name === entry.name)) entries.push(entry);
+  }));
+  const merged = {
+    ...items[0],
+    time: time ?? items[0].time,
+    instruments: unique(items.flatMap((item) => splitInstruments(item.instruments))).join("、"),
+    note: unique(items.map((item) => item.note)).join("、"),
+    contact: (realNames.length ? realNames : names).join("、") || items[0].contact,
+    phone: unique(items.flatMap((item) => splitPhoneNumbers(item.phone || ""))).join("、"),
+    contactEntries: entries,
+    parseWarning: items.some((item) => item.parseWarning),
+    warningAcknowledged: items.every((item) => !item.parseWarning || item.warningAcknowledged)
+  };
+  const drop = new Set(ordered.slice(1));
+  return list
+    .map((item, index) => (index === ordered[0] ? merged : item))
+    .filter((item, index) => !drop.has(index));
+}
+
+let pendingMerge = null;
+
+function openMergeDialog(hint) {
+  const dialog = document.getElementById("mergeDialog");
+  const items = hint.indexes
+    .map((index) => schedules[index])
+    .sort((a, b) => getTimeSortValue(a.time) - getTimeSortValue(b.time));
+  const first = items[0];
+  document.getElementById("mergeTitle").textContent = `合併 ${items.length} 筆成一趟？`;
+  document.getElementById("mergeRoute").textContent = `${first.date} ${first.from} → ${first.to} ${first.action}`;
+  const list = document.getElementById("mergeList");
+  list.innerHTML = "";
+  items.forEach((item) => {
+    const li = document.createElement("li");
+    li.textContent = `${item.time || "時間未填"}　${item.instruments || "未填"}${item.note ? `（${item.note}）` : ""}`;
+    list.appendChild(li);
+  });
+  const timeRow = document.getElementById("mergeTimeRow");
+  const timeSelect = document.getElementById("mergeTime");
+  timeSelect.innerHTML = "";
+  if (!hint.sameTime) {
+    const options = [...new Set(items.map((item) => item.time).filter(Boolean))];
+    options.forEach((value) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = value;
+      option.selected = value === hint.suggestedTime;
+      timeSelect.appendChild(option);
+    });
+  }
+  timeRow.hidden = hint.sameTime || !timeSelect.options.length;
+  updateMergeResult(hint, first.time);
+  document.getElementById("mergeTimeWarn").hidden = hint.sameTime;
+  pendingMerge = hint;
+  if (typeof dialog.showModal === "function") dialog.showModal();
+  else dialog.setAttribute("open", "");
+}
+
+function updateMergeResult(hint, fallbackTime) {
+  const timeSelect = document.getElementById("mergeTime");
+  const time = hint.sameTime ? fallbackTime : timeSelect.value || fallbackTime;
+  document.getElementById("mergeResult").textContent =
+    `合併後：${time || "時間未填"} 一起${schedules[hint.indexes[0]].action}　${hint.instruments.join("、") || "未填"}`;
+}
+
+function closeMergeDialog() {
+  pendingMerge = null;
+  const dialog = document.getElementById("mergeDialog");
+  if (typeof dialog.close === "function") dialog.close();
+  else dialog.removeAttribute("open");
+}
+
+function confirmMerge() {
+  const hint = pendingMerge;
+  if (!hint) return closeMergeDialog();
+  const timeSelect = document.getElementById("mergeTime");
+  const time = hint.sameTime || !timeSelect.value ? undefined : timeSelect.value;
+  const keepAt = hint.indexes
+    .slice()
+    .sort((a, b) => getTimeSortValue(schedules[a].time) - getTimeSortValue(schedules[b].time) || a - b)[0];
+  const removedBefore = hint.indexes.filter((index) => index !== keepAt && index < keepAt).length;
+  schedules = mergeScheduleGroup(schedules, hint.indexes, time);
+  closeMergeDialog();
+  expandedPhoneIndex = -1;
+  syncReminderShown = true; // 合併視窗已提醒過要回表單修改
+  markUserEdit();
+  saveAppState();
+  markCollaborationDirty();
+  renderTable();
+  renderOutputs();
+  renderTracker({ keepSelection: true });
+  jumpToSchedule(keepAt - removedBefore);
+}
+
+document.getElementById("mergeTime").addEventListener("change", () => {
+  if (pendingMerge) updateMergeResult(pendingMerge, "");
+});
+document.getElementById("mergeCancelBtn").addEventListener("click", closeMergeDialog);
+document.getElementById("mergeConfirmBtn").addEventListener("click", confirmMerge);
+document.getElementById("mergeDialog").addEventListener("close", () => { pendingMerge = null; });
 
 function createConsolidationHintRow(hint) {
   const row = document.createElement("tr");
@@ -1190,9 +1307,11 @@ function createConsolidationHintRow(hint) {
 // Tapping a 可併成一趟 hint outlines every trip of the group and scrolls to them one after another.
 const hintCursors = new Map();
 function createHintButton(hint, className) {
+  const box = document.createElement("div");
+  box.className = `hint-box ${className}`;
   const button = document.createElement("button");
   button.type = "button";
-  button.className = `hint-button ${className}`;
+  button.className = "hint-button";
   const label = document.createElement("strong");
   label.textContent = "可併成一趟";
   const action = document.createElement("span");
@@ -1205,7 +1324,16 @@ function createHintButton(hint, className) {
     hintCursors.set(key, cursor + 1);
     jumpToSchedule(hint.indexes[cursor % hint.indexes.length], hint.indexes);
   });
-  return button;
+  box.appendChild(button);
+  if (hint.mergeable && !isSharedReadOnly()) {
+    const merge = document.createElement("button");
+    merge.type = "button";
+    merge.className = "hint-merge";
+    merge.textContent = "直接合併";
+    merge.addEventListener("click", () => openMergeDialog(hint));
+    box.appendChild(merge);
+  }
+  return box;
 }
 
 function createRegionDivider(region) {
@@ -3094,7 +3222,7 @@ const TOUR_STEPS = [
   { selector: "#sheetImportBtn", title: "自動匯入這週的試算表", text: "打開 App 會自動匯入。要重新抓最新資料，或改了日期範圍，就按這裡。" },
   { selector: "#regionSeg", title: "切換區域", text: "全區、北區、中南區切換顯示，LINE 訊息會分北區和中南區兩份。" },
   { selector: "#scheduleBody", phoneSelector: "#phoneList", title: "直接修改行程", text: "每一筆都可以直接改。手機上點一列展開，可以修改，也可以直接撥電話給聯絡人。" },
-  { selector: "#alertsBar", title: "提醒", text: "「醫院待確認」可以直接設定新醫院的區域；「可併成一趟」表示同路線有多趟，請到 Sheet 合併。點提醒會跳到那一筆。" },
+  { selector: "#alertsBar", title: "提醒", text: "「醫院待確認」可以直接設定新醫院的區域；「可併成一趟」表示同路線有多趟，運送方式相同時可按「直接合併」，合併後記得回表單修改。點提醒會跳到那一筆。" },
   { selector: "#shareEditBtn", phoneSelector: "#shareFab", title: "分享到 LINE", text: "改好後按這裡，會產生連結和日期。同事點連結登入後，可以看到你的修改並接著編輯。" },
   { selector: ".tab-btn[data-page='boardPage']", title: "儀器總覽", text: "看每台儀器這幾天在哪家醫院，點一台看完整路線。教學可以在「說明」重看。" }
 ];
