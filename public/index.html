@@ -307,6 +307,14 @@
     <label id="mergeTimeRow" class="merge-time" hidden>合併後的時間
       <select id="mergeTime"></select>
     </label>
+    <label id="mergeDeliveryRow" class="merge-time" hidden>合併後的運送方式
+      <select id="mergeDelivery">
+        <option value="cargo">物流貨運</option>
+        <option value="self">同仁自送</option>
+        <option value="company">公司物流自送</option>
+        <option value="ship">寄送</option>
+      </select>
+    </label>
     <p id="mergeResult" class="merge-result"></p>
     <p id="mergeTimeWarn" class="merge-warn" hidden>這幾筆<strong>時間不同</strong>，合併後只留一個時間。請確認已和聯絡人說好。</p>
     <p class="sync-text">合併只改 App 和分享連結，<strong>Google 表單不會跟著改</strong>。合併後請務必回表單把這幾筆併成一筆，否則下次匯入又會分開。</p>

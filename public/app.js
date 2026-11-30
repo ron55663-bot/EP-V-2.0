@@ -1220,18 +1220,21 @@ function describeConsolidation(indexes) {
   if (contacts.length > 1) extras.push(`聯絡人 ${contacts.join("、")}`);
 
   const times = new Set(items.map((item) => normalizeText(item.time || "").replace(/\s+/g, "")));
-  const mergeable = deliveries.size === 1;
+  const sameDelivery = deliveries.size === 1;
+  const suggestedDelivery = deliveries.has("cargo") ? "cargo" : first.delivery;
   const sameTime = times.size === 1;
 
   const text = `${first.date} ${first.from} → ${first.to} 有 ${items.length} 趟${first.action}（${parts.join("、")}），` +
     `建議併成一趟：${suggestedTime || "時間另定"} 一起${first.action} ${instruments.join("、") || "儀器"}` +
     `${extras.length ? `，${extras.join("，")}` : ""}。` +
-    (mergeable ? (sameTime ? "時間、運送方式都相同，可直接合併。" : "只有時間不同，可直接合併。") : "請到 Sheet 修正。");
-  return { indexes, text, suggestedTime, instruments, mergeable, sameTime };
+    (sameDelivery
+      ? (sameTime ? "時間、運送方式都相同，可直接合併。" : "只有時間不同，可直接合併。")
+      : "運送方式不同，合併時可選要用哪一種。");
+  return { indexes, text, suggestedTime, suggestedDelivery, instruments, mergeable: true, sameTime, sameDelivery };
 }
 
 // 合併一組行程：保留最早那筆，儀器、備註、聯絡人取聯集，時間用 time。回傳新的 schedules 陣列。
-function mergeScheduleGroup(list, indexes, time) {
+function mergeScheduleGroup(list, indexes, time, delivery) {
   const ordered = indexes
     .slice()
     .sort((a, b) => getTimeSortValue(list[a].time) - getTimeSortValue(list[b].time) || a - b);
@@ -1246,6 +1249,7 @@ function mergeScheduleGroup(list, indexes, time) {
   const merged = {
     ...items[0],
     time: time ?? items[0].time,
+    delivery: delivery ?? items[0].delivery,
     instruments: unique(items.flatMap((item) => splitInstruments(item.instruments))).join("、"),
     note: unique(items.map((item) => item.note)).join("、"),
     contact: (realNames.length ? realNames : names).join("、") || items[0].contact,
@@ -1291,8 +1295,16 @@ function openMergeDialog(hint) {
     });
   }
   timeRow.hidden = hint.sameTime || !timeSelect.options.length;
+  const deliveryRow = document.getElementById("mergeDeliveryRow");
+  const deliverySelect = document.getElementById("mergeDelivery");
+  deliverySelect.value = hint.suggestedDelivery || first.delivery;
+  deliveryRow.hidden = hint.sameDelivery;
   updateMergeResult(hint, first.time);
-  document.getElementById("mergeTimeWarn").hidden = hint.sameTime;
+  document.getElementById("mergeTimeWarn").hidden = hint.sameTime && hint.sameDelivery;
+  document.getElementById("mergeTimeWarn").innerHTML = [
+    hint.sameTime ? "" : "這幾筆<strong>時間不同</strong>，合併後只留一個時間。",
+    hint.sameDelivery ? "" : "這幾筆<strong>運送方式不同</strong>，合併後只留一種。"
+  ].join("") + "請確認已和聯絡人說好。";
   pendingMerge = hint;
   if (typeof dialog.showModal === "function") dialog.showModal();
   else dialog.setAttribute("open", "");
@@ -1301,8 +1313,10 @@ function openMergeDialog(hint) {
 function updateMergeResult(hint, fallbackTime) {
   const timeSelect = document.getElementById("mergeTime");
   const time = hint.sameTime ? fallbackTime : timeSelect.value || fallbackTime;
+  const deliverySelect = document.getElementById("mergeDelivery");
+  const deliveryText = hint.sameDelivery ? "" : `　${deliverySelect.selectedOptions[0]?.textContent || ""}`;
   document.getElementById("mergeResult").textContent =
-    `合併後：${time || "時間未填"} 一起${schedules[hint.indexes[0]].action}　${hint.instruments.join("、") || "未填"}`;
+    `合併後：${time || "時間未填"} 一起${schedules[hint.indexes[0]].action}　${hint.instruments.join("、") || "未填"}${deliveryText}`;
 }
 
 function closeMergeDialog() {
@@ -1317,11 +1331,12 @@ function confirmMerge() {
   if (!hint) return closeMergeDialog();
   const timeSelect = document.getElementById("mergeTime");
   const time = hint.sameTime || !timeSelect.value ? undefined : timeSelect.value;
+  const delivery = hint.sameDelivery ? undefined : document.getElementById("mergeDelivery").value;
   const keepAt = hint.indexes
     .slice()
     .sort((a, b) => getTimeSortValue(schedules[a].time) - getTimeSortValue(schedules[b].time) || a - b)[0];
   const removedBefore = hint.indexes.filter((index) => index !== keepAt && index < keepAt).length;
-  schedules = mergeScheduleGroup(schedules, hint.indexes, time);
+  schedules = mergeScheduleGroup(schedules, hint.indexes, time, delivery);
   closeMergeDialog();
   expandedPhoneIndex = -1;
   syncReminderShown = true; // 合併視窗已提醒過要回表單修改
@@ -1336,6 +1351,9 @@ function confirmMerge() {
 
 document.getElementById("mergeTime").addEventListener("change", () => {
   if (pendingMerge) updateMergeResult(pendingMerge, "");
+});
+document.getElementById("mergeDelivery").addEventListener("change", () => {
+  if (pendingMerge) updateMergeResult(pendingMerge, schedules[pendingMerge.indexes[0]]?.time || "");
 });
 document.getElementById("mergeCancelBtn").addEventListener("click", closeMergeDialog);
 document.getElementById("mergeConfirmBtn").addEventListener("click", confirmMerge);
@@ -1373,13 +1391,16 @@ function createHintButton(hint, className) {
     jumpToSchedule(hint.indexes[cursor % hint.indexes.length], hint.indexes);
   });
   box.appendChild(button);
+  const actions = document.createElement("div");
+  actions.className = "hint-actions";
+  if (!isSharedReadOnly()) box.appendChild(actions);
   if (hint.mergeable && !isSharedReadOnly()) {
     const merge = document.createElement("button");
     merge.type = "button";
     merge.className = "hint-merge";
     merge.textContent = "直接合併";
     merge.addEventListener("click", () => openMergeDialog(hint));
-    box.appendChild(merge);
+    actions.appendChild(merge);
   }
   if (!isSharedReadOnly()) {
     const skip = document.createElement("button");
@@ -1387,7 +1408,7 @@ function createHintButton(hint, className) {
     skip.className = "hint-skip";
     skip.textContent = "不合併";
     skip.addEventListener("click", () => dismissHint(hint));
-    box.appendChild(skip);
+    actions.appendChild(skip);
   }
   return box;
 }
