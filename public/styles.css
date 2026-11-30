@@ -422,6 +422,8 @@ body.logged-out .app-shell { visibility: hidden; }
 .hint-button { flex: 1 1 320px; min-width: 0; padding: 0; text-align: left; border: 0; background: transparent; cursor: pointer; font: inherit; color: var(--brand-dark); line-height: 1.6; }
 .hint-merge { flex: none; min-height: 36px; padding: 4px 16px; border: 0; border-radius: 999px; background: var(--brand); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
 .hint-merge:hover, .hint-merge:focus-visible { background: var(--brand-dark); }
+.hint-skip { flex: none; min-height: 36px; padding: 4px 16px; border: 1px solid #c3ccd4; border-radius: 999px; background: #fff; color: #3a4552; font: inherit; font-weight: 700; cursor: pointer; }
+.hint-skip:hover, .hint-skip:focus-visible { border-color: #8a96a3; color: var(--ink); }
 .merge-route { margin: 4px 0 8px; font-weight: 700; }
 .merge-list { margin: 0 0 10px; padding-left: 20px; line-height: 1.7; }
 .merge-time { display: flex; align-items: center; gap: 10px; margin: 0 0 8px; font-weight: 700; }

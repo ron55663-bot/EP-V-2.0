@@ -92,6 +92,9 @@ let selectedPhoneDay = "";
 let phoneDayChosenByUser = false;
 let highlightedIndexes = new Set();
 let highlightTimer = null;
+// 「可併成一趟」：點過「標出」的組，橘色外框一直留著（pinnedHintKeys），按「不合併」才拿掉並隱藏提醒（dismissedHintKeys）。
+let pinnedHintKeys = new Set();
+let dismissedHintKeys = new Set();
 let mergeAlertCursor = 0;
 const PHONE_ORDER_KEY = "ep-schedule-phone-order-v1";
 const DESK_ORDER_KEY = "ep-schedule-desk-order-v1";
@@ -731,7 +734,7 @@ function renderTableRows() {
     const row = rowTemplate.content.firstElementChild.cloneNode(true);
     row.dataset.index = String(index);
     if (hintMemberIndexes.has(index)) row.classList.add("consolidate-member");
-    if (highlightedIndexes.has(index)) row.classList.add("flash");
+    if (isHighlighted(index)) row.classList.add("flash");
     if (byDay?.continues.has(index)) row.classList.add("chained");
     const needsReview = scheduleNeedsReview(schedule);
     if (needsReview) {
@@ -870,6 +873,7 @@ function renderAlerts() {
     alertsBar.appendChild(createAlertChip(`可併成一趟 ${hints.length} 組${hints.length > 1 ? "（點一下看下一組）" : ""}`, "chip-merge", () => {
       const hint = hints[mergeAlertCursor % hints.length];
       mergeAlertCursor += 1;
+      pinHint(hint);
       jumpToSchedule(hint.indexes[0], hint.indexes);
     }));
   }
@@ -907,8 +911,40 @@ function jumpToSchedule(index, highlight = [index]) {
   }
   highlightTimer = setTimeout(() => {
     highlightedIndexes = new Set();
-    document.querySelectorAll(".flash").forEach((element) => element.classList.remove("flash"));
+    document.querySelectorAll(".flash").forEach((element) => {
+      const index = Number(element.dataset.index ?? element.dataset.mIndex);
+      if (!pinnedIndexes().has(index)) element.classList.remove("flash");
+    });
   }, 6000);
+}
+
+function pinnedIndexes() {
+  const pinned = new Set();
+  if (!pinnedHintKeys.size) return pinned;
+  buildConsolidationHints().forEach((hint) => {
+    if (pinnedHintKeys.has(hint.key)) hint.indexes.forEach((index) => pinned.add(index));
+  });
+  return pinned;
+}
+
+function isHighlighted(index) {
+  return highlightedIndexes.has(index) || pinnedIndexes().has(index);
+}
+
+function pinHint(hint) {
+  if (!pinnedHintKeys.has(hint.key)) {
+    pinnedHintKeys.add(hint.key);
+    saveAppState();
+  }
+}
+
+function dismissHint(hint) {
+  dismissedHintKeys.add(hint.dismissKey);
+  pinnedHintKeys.delete(hint.key);
+  highlightedIndexes = new Set();
+  saveAppState();
+  renderTable();
+  renderTracker({ keepSelection: true });
 }
 
 // ---------- Phone: day strip + compact list ----------
@@ -1018,7 +1054,7 @@ function createPhoneItem(index) {
   const expanded = expandedPhoneIndex === index;
   const item = document.createElement("article");
   item.className = "m-item";
-  if (highlightedIndexes.has(index)) item.classList.add("flash");
+  if (isHighlighted(index)) item.classList.add("flash");
   item.dataset.mIndex = String(index);
 
   const row = document.createElement("button");
@@ -1147,9 +1183,16 @@ function buildConsolidationHints() {
   });
 
   const hints = [];
-  groups.forEach((indexes) => {
+  groups.forEach((indexes, key) => {
     if (indexes.length < 2) return;
-    hints.push(describeConsolidation(indexes));
+    const hint = describeConsolidation(indexes);
+    hint.key = key;
+    // 「不合併」記的是這組的內容；之後同路線多了或少了一筆、時間或儀器變了，會再提醒。
+    hint.dismissKey = [key, ...indexes
+      .map((index) => `${schedules[index].time}/${schedules[index].instruments}`)
+      .sort()].join("|");
+    if (dismissedHintKeys.has(hint.dismissKey)) return;
+    hints.push(hint);
   });
   return hints;
 }
@@ -1326,6 +1369,7 @@ function createHintButton(hint, className) {
   button.addEventListener("click", () => {
     const cursor = hintCursors.get(key) || 0;
     hintCursors.set(key, cursor + 1);
+    pinHint(hint);
     jumpToSchedule(hint.indexes[cursor % hint.indexes.length], hint.indexes);
   });
   box.appendChild(button);
@@ -1336,6 +1380,14 @@ function createHintButton(hint, className) {
     merge.textContent = "直接合併";
     merge.addEventListener("click", () => openMergeDialog(hint));
     box.appendChild(merge);
+  }
+  if (!isSharedReadOnly()) {
+    const skip = document.createElement("button");
+    skip.type = "button";
+    skip.className = "hint-skip";
+    skip.textContent = "不合併";
+    skip.addEventListener("click", () => dismissHint(hint));
+    box.appendChild(skip);
   }
   return box;
 }
@@ -1665,7 +1717,9 @@ function saveAppState() {
       rangeEnd: rangeEndInput.value,
       messageFormat: messageFormatSelect.value,
       scheduleRegionFilter: scheduleRegionFilter.value,
-      hasLocalEdits
+      hasLocalEdits,
+      pinnedHintKeys: [...pinnedHintKeys],
+      dismissedHintKeys: [...dismissedHintKeys]
     }));
   } catch {
     // The app remains usable when browser storage is unavailable.
@@ -1681,6 +1735,8 @@ function restoreAppState() {
     schedules = normalizeScheduleArray(saved.schedules);
     importWarnings = Array.isArray(saved.importWarnings) ? saved.importWarnings : [];
     hasLocalEdits = saved.hasLocalEdits === true;
+    pinnedHintKeys = new Set(Array.isArray(saved.pinnedHintKeys) ? saved.pinnedHintKeys : []);
+    dismissedHintKeys = new Set(Array.isArray(saved.dismissedHintKeys) ? saved.dismissedHintKeys : []);
     if (saved.rangeStart) rangeStartInput.value = saved.rangeStart;
     if (saved.rangeEnd) rangeEndInput.value = saved.rangeEnd;
     if (saved.messageFormat === "traditional" || saved.messageFormat === "modern") {
@@ -3228,7 +3284,7 @@ const TOUR_STEPS = [
   { selector: "#sheetImportBtn", title: "自動匯入這週的試算表", text: "打開 App 會自動匯入。要重新抓最新資料，或改了日期範圍，就按這裡。" },
   { selector: "#regionSeg", title: "切換區域", text: "全區、北區、中南區切換顯示，LINE 訊息會分北區和中南區兩份。" },
   { selector: "#scheduleBody", phoneSelector: "#phoneList", title: "直接修改行程", text: "每一筆都可以直接改。手機上點一列展開，可以修改，也可以直接撥電話給聯絡人。" },
-  { selector: "#alertsBar", title: "提醒", text: "「待確認」是起點不在地點清單，可直接設定區域；「可併成一趟」表示同路線有多趟，運送方式相同時可按「直接合併」，合併後記得回表單修改。點提醒會跳到那一筆。" },
+  { selector: "#alertsBar", title: "提醒", text: "「待確認」是起點不在地點清單，可直接設定區域；「可併成一趟」表示同路線有多趟，運送方式相同時可按「直接合併」，合併後記得回表單修改；確定不合併就按「不合併」。點提醒會標出那幾筆，橘框會一直留著。" },
   { selector: "#shareEditBtn", phoneSelector: "#shareFab", title: "分享到 LINE", text: "改好後按這裡，會產生連結和日期。同事點連結登入後，可以看到你的修改並接著編輯。" },
   { selector: ".tab-btn[data-page='boardPage']", title: "儀器總覽", text: "看每台儀器這幾天在哪家醫院，點一台看完整路線。教學可以在「說明」重看。" }
 ];
