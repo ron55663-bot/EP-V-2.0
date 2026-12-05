@@ -1,4 +1,4 @@
-const APP_VERSION = "V3.1.0";
+const APP_VERSION = "V3.1.1";
 const APP_STORAGE_KEY = "line-schedule-tool-state-v1";
 const RELEASE_STORAGE_KEY = "line-schedule-tool-seen-release";
 const MOCK_COLLAB_STORAGE_KEY = "line-schedule-tool-mock-collaboration-v1";
@@ -9,6 +9,7 @@ const SHARE_MESSAGE_PREFIX = "點我繼續編輯行程";
 const SHARE_FAILED_MESSAGE = "分享連結建立失敗，這次沒有分享出去。請稍後再按一次「分享排程」。";
 const PRODUCTION_HOSTNAME = "dazzling-croquembouche-edae63.netlify.app";
 const RELEASE_NOTES = [
+  "☎️ 行程沒有帶出聯絡人時，會自動用「醫院資訊表單」的窗口和電話補上（例如中國醫、岡山高醫、濱秀）。",
   "🔐 需要登入才能使用，同一台裝置會記住 30 天。",
   "🎨 全新介面：排程、儀器總覽、說明三個分頁；手機改成精簡清單，點一下展開編輯、直接撥號。",
   "📍 新醫院或寄送點可以直接設定北區或中南區，所有人共用。",
@@ -35,6 +36,29 @@ const CARGO_CODES = [
 ];
 
 const OFFICE_DESTINATIONS = new Set(["北辦", "中辦", "南辦", "高辦", "未辨識"]);
+// 醫院資訊表單的窗口（匯入時由後端帶回）：行程沒有聯絡人時用來補上。
+let hospitalContacts = new Map();
+
+function placeKey(value) {
+  return normalizeText(value || "").replace(/\s+/g, "");
+}
+
+function setHospitalContacts(list) {
+  hospitalContacts = new Map();
+  (Array.isArray(list) ? list : []).forEach((item) => {
+    const key = placeKey(item?.place);
+    if (key && item.name && !hospitalContacts.has(key)) {
+      hospitalContacts.set(key, { name: String(item.name).trim(), phone: String(item.phone || "").trim() });
+    }
+  });
+}
+
+// 送達看終點、取回看起點（就是要交接的那間醫院）；辦公室或表上沒有的地點就不補。
+function lookupHospitalContact(route) {
+  const key = placeKey(route.action === "取回" ? route.from : route.to);
+  if (!key || OFFICE_DESTINATIONS.has(key)) return null;
+  return hospitalContacts.get(key) || null;
+}
 
 let schedules = [];
 let importWarnings = [];
@@ -423,6 +447,14 @@ function parseBlock(block, index) {
   if (route.missingOrigin) return null;
 
   const contact = parseContact(contactLine);
+  if (!contactLine) {
+    const found = lookupHospitalContact(route);
+    if (found) {
+      contact.name = found.name;
+      contact.phone = found.phone;
+      contact.entries = found.phone ? [{ name: found.name, phone: found.phone }] : [];
+    }
+  }
   const instruments = instrumentLine.replace(/^儀器_/, "").trim();
   const region = classifyRouteRegion(route.from, route.to);
 
@@ -1686,6 +1718,7 @@ async function importFromGoogleSheet(options = {}) {
     if (!response.ok) throw new Error(data.error || "無法讀取試算表");
 
     importWarnings = Array.isArray(data.warnings) ? data.warnings : [];
+    setHospitalContacts(data.contacts);
     rawInput.value = recordsToRawText(data.records || []);
     schedules = parseInput(rawInput.value);
     hasLocalEdits = false;
