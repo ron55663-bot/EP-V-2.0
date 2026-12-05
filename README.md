@@ -30,4 +30,4 @@
 
 ## 注意
 
-Google 試算表匯入資料會經由 Netlify Function 讀取；取消登入後，持有網址者都可能取得匯入結果。
+V3.1.0 起需要登入（共用帳號密碼放在 Netlify 環境變數），設定方式見 README-SETUP.md。

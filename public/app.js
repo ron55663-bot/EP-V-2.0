@@ -1,4 +1,4 @@
-const APP_VERSION = "V3.0.9";
+const APP_VERSION = "V3.1.0";
 const APP_STORAGE_KEY = "line-schedule-tool-state-v1";
 const RELEASE_STORAGE_KEY = "line-schedule-tool-seen-release";
 const MOCK_COLLAB_STORAGE_KEY = "line-schedule-tool-mock-collaboration-v1";
@@ -9,9 +9,11 @@ const SHARE_MESSAGE_PREFIX = "點我繼續編輯行程";
 const SHARE_FAILED_MESSAGE = "分享連結建立失敗，這次沒有分享出去。請稍後再按一次「分享排程」。";
 const PRODUCTION_HOSTNAME = "dazzling-croquembouche-edae63.netlify.app";
 const RELEASE_NOTES = [
-  "💾 重新整理頁面時，會保留你修改過或同事分享的行程，不再被試算表資料蓋掉。",
-  "🔗 分享失敗時會直接提示，不會再送出別人打不開的連結。",
-  "📅 月份報表辨識優先使用「行程輸出」檔案，避免讀到同資料夾的其他試算表。"
+  "🔐 需要登入才能使用，同一台裝置會記住 30 天。",
+  "🎨 全新介面：排程、儀器總覽、說明三個分頁；手機改成精簡清單，點一下展開編輯、直接撥號。",
+  "📍 新醫院或寄送點可以直接設定北區或中南區，所有人共用。",
+  "🗺️ 儀器總覽：看每台儀器每天在哪裡，點一台看完整路線。",
+  "🚚 同路線多趟會提醒「可併成一趟」，運送方式相同時可以直接合併（記得回表單修改）。"
 ];
 
 const NORTH_PLACES = [
@@ -70,11 +72,142 @@ let collaborationDirty = false;
 // not be silently replaced by the automatic import on page load.
 let hasLocalEdits = false;
 
+const AUTH_TOKEN_KEY = "ep-schedule-auth-v1";
+const TOUR_STORAGE_KEY = "ep-schedule-tour-seen-v1";
+const loginScreen = document.getElementById("loginScreen");
+const loginForm = document.getElementById("loginForm");
+const loginError = document.getElementById("loginError");
+const shareFab = document.getElementById("shareFab");
+const rangeTitle = document.getElementById("rangeTitle");
+const boardTitle = document.getElementById("boardTitle");
+const alertsBar = document.getElementById("alertsBar");
+const dayStrip = document.getElementById("dayStrip");
+const phoneList = document.getElementById("phoneList");
+const boardHead = document.getElementById("boardHead");
+const boardBody = document.getElementById("boardBody");
+const boardSearch = document.getElementById("boardSearch");
+let customPlaces = [];
+let placesLog = [];
+let selectedPhoneDay = "";
+let phoneDayChosenByUser = false;
+let highlightedIndexes = new Set();
+let highlightTimer = null;
+// 「可併成一趟」：點過「標出」的組，橘色外框一直留著（pinnedHintKeys），按「不合併」才拿掉並隱藏提醒（dismissedHintKeys）。
+let pinnedHintKeys = new Set();
+let dismissedHintKeys = new Set();
+let mergeAlertCursor = 0;
+const PHONE_ORDER_KEY = "ep-schedule-phone-order-v1";
+const DESK_ORDER_KEY = "ep-schedule-desk-order-v1";
+let deskOrder = (() => {
+  try {
+    const saved = localStorage.getItem(DESK_ORDER_KEY);
+    return saved === "time" || saved === "route" ? saved : "region";
+  } catch {
+    return "region";
+  }
+})();
+let phoneOrder = (() => {
+  try {
+    return localStorage.getItem(PHONE_ORDER_KEY) === "route" ? "route" : "time";
+  } catch {
+    return "time";
+  }
+})();
+let expandedPhoneIndex = -1;
+let networkStarted = false;
+
 document.getElementById("appVersion").textContent = APP_VERSION;
 setDefaultDateRange();
 if (!loadMockCollaborativeStateFromUrl() && !loadSharedStateFromUrl()) restoreAppState();
-loadServerSharedStateFromUrl();
-showReleaseNotesOnce();
+
+// ---------- Login (V3.1.0: the whole app needs the shared account) ----------
+
+function getAuthToken() {
+  try {
+    return localStorage.getItem(AUTH_TOKEN_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function setAuthToken(token) {
+  try {
+    if (token) localStorage.setItem(AUTH_TOKEN_KEY, token);
+    else localStorage.removeItem(AUTH_TOKEN_KEY);
+  } catch {
+    // Without storage the user simply logs in again next time.
+  }
+}
+
+function showLogin(message = "") {
+  document.body.classList.add("logged-out");
+  loginScreen.hidden = false;
+  loginError.textContent = message;
+  networkStarted = false;
+  setTimeout(() => document.getElementById("loginUser")?.focus(), 0);
+}
+
+function hideLogin() {
+  document.body.classList.remove("logged-out");
+  loginScreen.hidden = true;
+  loginError.textContent = "";
+}
+
+async function apiFetch(url, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  const token = getAuthToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const response = await fetch(url, { ...options, headers });
+  if (response.status === 401) {
+    setAuthToken("");
+    showLogin("登入已過期，請重新登入。");
+    const error = new Error("請先登入。");
+    error.status = 401;
+    throw error;
+  }
+  return response;
+}
+
+loginForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const submit = document.getElementById("loginSubmit");
+  submit.disabled = true;
+  loginError.textContent = "";
+  try {
+    const response = await fetch("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        user: document.getElementById("loginUser").value,
+        password: document.getElementById("loginPassword").value
+      })
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.token) throw new Error(data.error || "登入失敗，請稍後再試。");
+    setAuthToken(data.token);
+    document.getElementById("loginPassword").value = "";
+    hideLogin();
+    startAfterLogin();
+  } catch (error) {
+    loginError.textContent = error.message || "登入失敗，請稍後再試。";
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+document.getElementById("logoutBtn").addEventListener("click", () => {
+  setAuthToken("");
+  showLogin("已登出。");
+});
+
+function startAfterLogin() {
+  if (networkStarted) return;
+  networkStarted = true;
+  loadPlaces();
+  loadServerSharedStateFromUrl();
+  runAutoImport();
+  if (!showReleaseNotesOnce()) maybeStartTour();
+}
 
 releaseConfirmBtn.addEventListener("click", closeReleaseNotes);
 releaseCloseBtn.addEventListener("click", closeReleaseNotes);
@@ -95,7 +228,7 @@ shareEditBtn.addEventListener("click", shareCurrentEdit);
 
 function showReleaseNotesOnce() {
   try {
-    if (localStorage.getItem(RELEASE_STORAGE_KEY) === APP_VERSION) return;
+    if (localStorage.getItem(RELEASE_STORAGE_KEY) === APP_VERSION) return false;
   } catch {
     // Show the notice when browser storage is unavailable.
   }
@@ -113,6 +246,7 @@ function showReleaseNotesOnce() {
   } else {
     releaseDialog.setAttribute("open", "");
   }
+  return true;
 }
 
 function closeReleaseNotes() {
@@ -130,39 +264,61 @@ function markReleaseSeen() {
   } catch {
     // The notice may reappear when browser storage is unavailable.
   }
+  maybeStartTour();
+}
+
+function showPage(pageId) {
+  document.querySelectorAll(".tab-btn").forEach((item) => {
+    const active = item.dataset.page === pageId;
+    item.classList.toggle("active", active);
+    if (active) item.setAttribute("aria-current", "page");
+    else item.removeAttribute("aria-current");
+  });
+  document.querySelectorAll(".page-view").forEach((page) => page.classList.toggle("active", page.id === pageId));
+  window.scrollTo?.(0, 0);
 }
 
 document.querySelectorAll(".tab-btn").forEach((button) => {
+  button.addEventListener("click", () => showPage(button.dataset.page));
+});
+
+document.querySelectorAll("#regionSeg [data-region]").forEach((button) => {
   button.addEventListener("click", () => {
-    document.querySelectorAll(".tab-btn").forEach((item) => {
-      item.classList.remove("active");
-      item.setAttribute("aria-selected", "false");
-    });
-    document.querySelectorAll(".page-view").forEach((page) => page.classList.remove("active"));
-    button.classList.add("active");
-    button.setAttribute("aria-selected", "true");
-    document.getElementById(button.dataset.page).classList.add("active");
+    scheduleRegionFilter.value = button.dataset.region;
+    scheduleRegionFilter.dispatchEvent(new Event("change"));
   });
 });
 
+function syncRegionSeg() {
+  document.querySelectorAll("#regionSeg [data-region]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.region === scheduleRegionFilter.value));
+  });
+}
+
+shareFab.addEventListener("click", shareCurrentEdit);
+boardSearch.addEventListener("input", renderBoard);
+
 instrumentSelect.addEventListener("change", () => {
   renderTrackingResult();
+  renderBoard();
 });
 
 rangeStartInput.addEventListener("change", () => {
   updateDateRangeLimits();
   saveAppState();
   markCollaborationDirty();
+  renderTable();
   renderOutputs();
-  renderWeeklyStatistics();
+  renderTracker({ keepSelection: true });
 });
 
 rangeEndInput.addEventListener("change", () => {
   updateDateRangeLimits();
   saveAppState();
   markCollaborationDirty();
+  renderTable();
   renderOutputs();
-  renderWeeklyStatistics();
+  renderTracker({ keepSelection: true });
 });
 
 sheetImportBtn.addEventListener("click", () => {
@@ -263,6 +419,7 @@ function parseBlock(block, index) {
   const contactLine = block.lines.find((line) => line.startsWith("聯絡人_")) || "";
   const instrumentLine = block.lines.find((line) => line.startsWith("儀器_")) || "";
   const route = parseRoute(routeLine);
+  // 「至X」起點留空 = 不需要排行程，略過。
   if (route.missingOrigin) return null;
 
   const contact = parseContact(contactLine);
@@ -282,7 +439,7 @@ function parseBlock(block, index) {
     contactEntries: contact.entries,
     instruments,
     region,
-    delivery: classifyDelivery(instruments),
+    delivery: route.shipping ? "ship" : classifyDelivery(instruments),
     parseWarning: route.joinedNumericPlaceTime
   };
 }
@@ -329,6 +486,8 @@ function parseRoute(line) {
       .replace(/(隔日送達|送達|抵達|到達|取回)(\d{3,4})/g, "$1")
       .replace(/(\d{3,4})(隔日送達|送達|抵達|到達|取回)/g, "$2");
   }
+  const isShipping = /寄送/.test(clean);
+  clean = clean.replace(/寄送/g, "");
   clean = clean
     .replace(/備取\d*:?[^至送取抵到]*/g, "")
     .replace(/隔日送達|送達|抵達|到達|取回/g, "");
@@ -341,6 +500,7 @@ function parseRoute(line) {
     to: to || "未辨識",
     time,
     note: noteInfo.note,
+    shipping: isShipping,
     action,
     missingOrigin: separatorIndex === 0,
     joinedNumericPlaceTime
@@ -468,7 +628,20 @@ function syncContactPhone(schedule, contactValue) {
   return schedule.phone || "";
 }
 
+function matchCustomPlace(value) {
+  const normalized = normalizeText(value).replace(/\s+/g, "").trim();
+  if (!normalized) return null;
+  // Exact name first, then the longest custom name contained in the text (e.g. 「空總B棟」 → 空總).
+  const exact = customPlaces.find((place) => place.name === normalized);
+  if (exact) return exact;
+  return customPlaces
+    .filter((place) => place.name.length >= 2 && normalized.includes(place.name))
+    .sort((a, b) => b.name.length - a.name.length)[0] || null;
+}
+
 function classifyRegion(from) {
+  const custom = matchCustomPlace(from);
+  if (custom) return custom.region;
   if (placeMatchesList(from, SOUTH_PLACES)) return "south";
   if (placeMatchesList(from, NORTH_PLACES)) return "north";
   return "unknown";
@@ -487,9 +660,9 @@ function placeMatchesList(value, places) {
 
 function scheduleNeedsReview(schedule) {
   if (schedule.warningAcknowledged) return false;
+  // 區域只看起點：終點不一定和起點同區，終點不在地點清單不用待確認。
   return Boolean(schedule.parseWarning) ||
-    classifyRegion(schedule.from) === "unknown" ||
-    classifyRegion(schedule.to) === "unknown";
+    classifyRegion(schedule.from) === "unknown";
 }
 
 function classifyDelivery(instruments) {
@@ -498,6 +671,14 @@ function classifyDelivery(instruments) {
 }
 
 function renderTable() {
+  renderTableRows();
+  renderPhoneList();
+  renderAlerts();
+  renderTitles();
+  syncRegionSeg();
+}
+
+function renderTableRows() {
   const readOnly = isSharedReadOnly();
   scheduleBody.innerHTML = "";
   if (!schedules.length) {
@@ -513,96 +694,463 @@ function renderTable() {
     return;
   }
 
+  document.querySelectorAll("#deskOrderSeg [data-order]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.order === deskOrder));
+  });
+  const byDay = deskOrder !== "region" ? orderByDay(visibleIndexes, deskOrder) : null;
+  const rowIndexes = byDay ? byDay.order : visibleIndexes;
   let previousRegion = "";
+  let previousDay = null;
   let companyDividerShown = false;
-  visibleIndexes.forEach((index) => {
+  const hints = buildConsolidationHints();
+  const hintMemberIndexes = new Set(hints.flatMap((hint) => hint.indexes));
+  const hintShown = new Set();
+  rowIndexes.forEach((index) => {
     const schedule = schedules[index];
-    if (schedule.delivery === "company" && !companyDividerShown) {
-      scheduleBody.appendChild(createCompanyDeliveryDivider());
-      companyDividerShown = true;
-      previousRegion = "";
+    if (byDay) {
+      if (schedule.date !== previousDay) {
+        scheduleBody.appendChild(createDayDivider(schedule.date));
+        previousDay = schedule.date;
+      }
+    } else {
+      if (schedule.delivery === "company" && !companyDividerShown) {
+        scheduleBody.appendChild(createCompanyDeliveryDivider());
+        companyDividerShown = true;
+        previousRegion = "";
+      }
+
+      if (schedule.delivery !== "company" && schedule.region !== previousRegion) {
+        scheduleBody.appendChild(createRegionDivider(schedule.region));
+        previousRegion = schedule.region;
+      }
     }
 
-    if (schedule.delivery !== "company" && schedule.region !== previousRegion) {
-      scheduleBody.appendChild(createRegionDivider(schedule.region));
-      previousRegion = schedule.region;
+    const hint = hints.find((item) => item.indexes.includes(index));
+    if (hint && !hintShown.has(hint)) {
+      scheduleBody.appendChild(createConsolidationHintRow(hint));
+      hintShown.add(hint);
     }
 
     const row = rowTemplate.content.firstElementChild.cloneNode(true);
-    if (scheduleNeedsReview(schedule)) {
+    row.dataset.index = String(index);
+    if (hintMemberIndexes.has(index)) row.classList.add("consolidate-member");
+    if (isHighlighted(index)) row.classList.add("flash");
+    if (byDay?.continues.has(index)) row.classList.add("chained");
+    const needsReview = scheduleNeedsReview(schedule);
+    if (needsReview) {
       row.classList.add("needs-review");
       row.title = "醫院無法辨識，或數字院所與時間相連，請人工確認";
-      const warning = document.createElement("button");
-      warning.type = "button";
-      warning.className = "review-warning";
-      warning.textContent = "❗️";
-      warning.title = "完成編輯並取消警告";
-      warning.setAttribute("aria-label", "完成編輯並取消警告");
-      warning.disabled = readOnly;
-      warning.addEventListener("click", () => {
-        schedules[index].warningAcknowledged = true;
-        schedules[index].parseWarning = false;
-        hasLocalEdits = true;
+      row.querySelector("[data-remove]").parentElement.prepend(createReviewButton(index, readOnly));
+    }
+    bindScheduleFields(row, index, readOnly);
+    scheduleBody.appendChild(row);
+
+    const unknownPlaces = needsReview ? unknownPlacesOf(schedule) : [];
+    if (unknownPlaces.length) {
+      const fixRow = document.createElement("tr");
+      fixRow.className = "place-fix-row";
+      const cell = document.createElement("td");
+      cell.colSpan = 12;
+      unknownPlaces.forEach((name) => cell.appendChild(createPlaceFix(name, readOnly)));
+      fixRow.appendChild(cell);
+      scheduleBody.appendChild(fixRow);
+    }
+  });
+
+  updateSummaryText(visibleIndexes.length);
+}
+
+function createReviewButton(index, readOnly) {
+  const warning = document.createElement("button");
+  warning.type = "button";
+  warning.className = "review-warning";
+  warning.textContent = "✓";
+  warning.title = "確認沒問題，取消提醒";
+  warning.setAttribute("aria-label", "確認沒問題，取消提醒");
+  warning.disabled = readOnly;
+  warning.addEventListener("click", () => {
+    schedules[index].warningAcknowledged = true;
+    schedules[index].parseWarning = false;
+    markUserEdit();
+    saveAppState();
+    markCollaborationDirty();
+    renderTable();
+    renderOutputs();
+    renderTracker({ keepSelection: true });
+  });
+  return warning;
+}
+
+// Shared by the desktop table row and the phone card: every [data-field] edits schedules[index].
+function bindScheduleFields(root, index, readOnly) {
+  const schedule = schedules[index];
+  root.querySelectorAll("[data-field]").forEach((field) => {
+    field.value = schedule[field.dataset.field] || "";
+    field.disabled = readOnly;
+    field.addEventListener("input", () => {
+      schedules[index][field.dataset.field] = field.value;
+      if (field.dataset.field === "from" || field.dataset.field === "to") {
+        schedules[index].warningAcknowledged = false;
+      }
+      if (field.dataset.field === "contact") {
+        const phoneField = root.querySelector('[data-field="phone"]');
+        const phone = syncContactPhone(schedules[index], field.value);
+        if (phoneField) phoneField.value = phone;
+      }
+      markUserEdit();
+      saveAppState();
+      markCollaborationDirty();
+      renderOutputs();
+      renderTracker({ keepSelection: true });
+    });
+    if (field.dataset.field === "from" || field.dataset.field === "to") {
+      field.addEventListener("change", () => {
+        schedules[index].region = classifyRouteRegion(schedules[index].from, schedules[index].to);
         saveAppState();
         markCollaborationDirty();
         renderTable();
         renderOutputs();
         renderTracker({ keepSelection: true });
       });
-      row.querySelector("[data-remove]").parentElement.prepend(warning);
     }
-    row.querySelectorAll("[data-field]").forEach((field) => {
-      field.value = schedule[field.dataset.field] || "";
-      field.disabled = readOnly;
-      field.addEventListener("input", () => {
-        schedules[index][field.dataset.field] = field.value;
-        if (field.dataset.field === "from" || field.dataset.field === "to") {
-          schedules[index].warningAcknowledged = false;
-        }
-        if (field.dataset.field === "contact") {
-          const phoneField = row.querySelector('[data-field="phone"]');
-          phoneField.value = syncContactPhone(schedules[index], field.value);
-        }
-        hasLocalEdits = true;
+    if (["date", "time", "action", "instruments", "contact", "phone", "region", "note"].includes(field.dataset.field)) {
+      // Refresh hints, the phone list and the other view once the edit is finished (not on every keystroke).
+      field.addEventListener("change", () => renderTable());
+    }
+    if (field.dataset.field === "delivery") {
+      field.addEventListener("change", () => {
         saveAppState();
         markCollaborationDirty();
+        renderTable();
         renderOutputs();
         renderTracker({ keepSelection: true });
       });
-      if (field.dataset.field === "from" || field.dataset.field === "to") {
-        field.addEventListener("change", () => {
-          schedules[index].region = classifyRouteRegion(schedules[index].from, schedules[index].to);
-          saveAppState();
-          markCollaborationDirty();
-          renderTable();
-          renderOutputs();
-          renderTracker({ keepSelection: true });
-        });
-      }
-      if (field.dataset.field === "delivery") {
-        field.addEventListener("change", () => {
-          saveAppState();
-          markCollaborationDirty();
-          renderTable();
-          renderOutputs();
-          renderTracker({ keepSelection: true });
-        });
-      }
-    });
-    row.querySelector("[data-remove]").addEventListener("click", () => {
+    }
+  });
+  root.querySelectorAll("[data-remove]").forEach((button) => {
+    button.disabled = readOnly;
+    button.addEventListener("click", () => {
+      if (!window.confirm("刪除這筆行程？（只刪 App 裡的，Sheet 不會變）")) return;
       schedules.splice(index, 1);
-      hasLocalEdits = true;
+      expandedPhoneIndex = -1;
+      markUserEdit();
       saveAppState();
       markCollaborationDirty();
       renderTable();
       renderOutputs();
       renderTracker({ keepSelection: true });
     });
-    row.querySelector("[data-remove]").disabled = readOnly;
-    scheduleBody.appendChild(row);
+  });
+}
+
+function formatRangeTitle() {
+  const range = getSelectedDateRange();
+  if (!range) return "日期範圍無效";
+  return `${range.start.getMonth() + 1}.${range.start.getDate()} – ${range.end.getMonth() + 1}.${range.end.getDate()}`;
+}
+
+function renderTitles() {
+  const title = formatRangeTitle();
+  rangeTitle.textContent = title;
+  boardTitle.textContent = title;
+}
+
+function renderAlerts() {
+  alertsBar.innerHTML = "";
+  document.getElementById("syncBanner").hidden = !(hasLocalEdits && schedules.length);
+  const visible = new Set(getVisibleScheduleIndexes());
+  const review = [...visible].filter((index) => scheduleNeedsReview(schedules[index]));
+  const hints = buildConsolidationHints().filter((hint) => hint.indexes.some((index) => visible.has(index)));
+  if (review.length) {
+    let reviewCursor = 0;
+    alertsBar.appendChild(createAlertChip(`待確認 ${review.length} 筆`, "chip-warn", () => {
+      const target = review[reviewCursor % review.length];
+      reviewCursor += 1;
+      jumpToSchedule(target, [target]);
+    }));
+  }
+  if (hints.length) {
+    alertsBar.appendChild(createAlertChip(`可併成一趟 ${hints.length} 組${hints.length > 1 ? "（點一下看下一組）" : ""}`, "chip-merge", () => {
+      const hint = hints[mergeAlertCursor % hints.length];
+      mergeAlertCursor += 1;
+      pinHint(hint);
+      jumpToSchedule(hint.indexes[0], hint.indexes);
+    }));
+  }
+}
+
+function createAlertChip(text, className, onClick) {
+  const chip = document.createElement("button");
+  chip.type = "button";
+  chip.className = `chip ${className}`;
+  chip.textContent = text;
+  chip.addEventListener("click", onClick);
+  return chip;
+}
+
+function isPhoneLayout() {
+  return Boolean(window.matchMedia?.("(max-width: 760px)").matches);
+}
+
+// Scroll to a schedule and outline it (and the rest of its group) for a few seconds.
+function jumpToSchedule(index, highlight = [index]) {
+  const schedule = schedules[index];
+  if (!schedule) return;
+  highlightedIndexes = new Set(highlight);
+  clearTimeout(highlightTimer);
+  if (isPhoneLayout()) {
+    selectedPhoneDay = schedule.date || "";
+    phoneDayChosenByUser = true;
+    expandedPhoneIndex = highlight.length === 1 ? index : -1;
+    renderPhoneList();
+    phoneList.querySelector(`[data-m-index="${index}"]`)?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+  } else {
+    renderTableRows();
+    const row = scheduleBody.querySelector(`tr[data-index="${index}"]`);
+    row?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+  }
+  highlightTimer = setTimeout(() => {
+    highlightedIndexes = new Set();
+    document.querySelectorAll(".flash").forEach((element) => {
+      const index = Number(element.dataset.index ?? element.dataset.mIndex);
+      if (!pinnedIndexes().has(index)) element.classList.remove("flash");
+    });
+  }, 6000);
+}
+
+function pinnedIndexes() {
+  const pinned = new Set();
+  if (!pinnedHintKeys.size) return pinned;
+  buildConsolidationHints().forEach((hint) => {
+    if (pinnedHintKeys.has(hint.key)) hint.indexes.forEach((index) => pinned.add(index));
+  });
+  return pinned;
+}
+
+function isHighlighted(index) {
+  return highlightedIndexes.has(index) || pinnedIndexes().has(index);
+}
+
+function pinHint(hint) {
+  if (!pinnedHintKeys.has(hint.key)) {
+    pinnedHintKeys.add(hint.key);
+    saveAppState();
+  }
+}
+
+function dismissHint(hint) {
+  dismissedHintKeys.add(hint.dismissKey);
+  pinnedHintKeys.delete(hint.key);
+  highlightedIndexes = new Set();
+  saveAppState();
+  renderTable();
+  renderTracker({ keepSelection: true });
+}
+
+// ---------- Phone: day strip + compact list ----------
+
+function getRangeDays() {
+  const range = getSelectedDateRange();
+  if (!range) return [];
+  const days = [];
+  for (let i = 0; i < range.days; i += 1) {
+    days.push(new Date(range.start.getFullYear(), range.start.getMonth(), range.start.getDate() + i));
+  }
+  return days;
+}
+
+function monthDayLabel(date) {
+  return `${date.getMonth() + 1}/${date.getDate()}`;
+}
+
+function renderPhoneList() {
+  const visibleIndexes = getVisibleScheduleIndexes();
+  const days = getRangeDays();
+  const labels = days.map(monthDayLabel);
+  const hasSchedule = new Set(visibleIndexes.map((index) => schedules[index].date));
+  if (!phoneDayChosenByUser || !labels.includes(selectedPhoneDay)) {
+    const today = monthDayLabel(new Date());
+    selectedPhoneDay = labels.find((label, i) => days[i] >= new Date(new Date().toDateString()) && hasSchedule.has(label))
+      || (labels.includes(today) ? today : labels.find((label) => hasSchedule.has(label)) || labels[0] || "");
+  }
+
+  dayStrip.innerHTML = "";
+  dayStrip.style.setProperty("--days", String(Math.max(days.length, 1)));
+  const weekdays = ["日", "一", "二", "三", "四", "五", "六"];
+  days.forEach((date, i) => {
+    const label = labels[i];
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "day-btn";
+    if (label === selectedPhoneDay) button.classList.add("active");
+    if (hasSchedule.has(label)) button.classList.add("has");
+    if (date.getDay() === 0 || date.getDay() === 6) button.classList.add("weekend");
+    button.setAttribute("aria-pressed", String(label === selectedPhoneDay));
+    button.setAttribute("aria-label", `${label}（${weekdays[date.getDay()]}）${hasSchedule.has(label) ? "有行程" : "沒有行程"}`);
+    const w = document.createElement("span");
+    w.className = "w";
+    w.textContent = weekdays[date.getDay()];
+    const n = document.createElement("span");
+    n.className = "n";
+    n.textContent = String(date.getDate());
+    const dot = document.createElement("span");
+    dot.className = "dot";
+    button.append(w, n, dot);
+    button.addEventListener("click", () => {
+      selectedPhoneDay = label;
+      phoneDayChosenByUser = true;
+      expandedPhoneIndex = -1;
+      renderPhoneList();
+    });
+    dayStrip.appendChild(button);
   });
 
-  updateSummaryText(visibleIndexes.length);
+  phoneList.innerHTML = "";
+  if (!schedules.length) {
+    phoneList.innerHTML = '<p class="phone-empty">匯入正式資料後，這裡會顯示行程。</p>';
+    return;
+  }
+  // Phone list: one day, in time order (trips without a time go last), or chained by route.
+  const timeOrdered = visibleIndexes
+    .filter((index) => schedules[index].date === selectedPhoneDay)
+    .sort((a, b) => getTimeSortValue(schedules[a].time) - getTimeSortValue(schedules[b].time) || a - b);
+  const chained = phoneOrder === "route" ? chainByRoute(timeOrdered) : null;
+  const dayIndexes = chained ? chained.order : timeOrdered;
+  document.querySelectorAll("#phoneOrderSeg [data-order]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.order === phoneOrder));
+  });
+  const undated = visibleIndexes.filter((index) => !labels.includes(schedules[index].date));
+  if (!dayIndexes.length) {
+    const empty = document.createElement("p");
+    empty.className = "phone-empty";
+    empty.textContent = `${selectedPhoneDay || "這天"} 沒有行程。`;
+    phoneList.appendChild(empty);
+  }
+  const hints = buildConsolidationHints();
+  const hintShown = new Set();
+  const appendItems = (indexes) => indexes.forEach((index) => {
+    const hint = hints.find((item) => item.indexes.includes(index));
+    if (hint && !hintShown.has(hint)) {
+      phoneList.appendChild(createHintButton(hint, "hint-card"));
+      hintShown.add(hint);
+    }
+    const item = createPhoneItem(index);
+    if (chained?.continues.has(index)) item.classList.add("chained");
+    phoneList.appendChild(item);
+  });
+  appendItems(dayIndexes);
+  if (undated.length) {
+    const title = document.createElement("p");
+    title.className = "phone-group-title";
+    title.textContent = "日期不在範圍內或無法辨識";
+    phoneList.appendChild(title);
+    appendItems(undated);
+  }
+}
+
+function createPhoneItem(index) {
+  const schedule = schedules[index];
+  const readOnly = isSharedReadOnly();
+  const expanded = expandedPhoneIndex === index;
+  const item = document.createElement("article");
+  item.className = "m-item";
+  if (isHighlighted(index)) item.classList.add("flash");
+  item.dataset.mIndex = String(index);
+
+  const row = document.createElement("button");
+  row.type = "button";
+  row.className = "m-row";
+  row.setAttribute("aria-expanded", String(expanded));
+  const tag = document.createElement("span");
+  tag.className = `tag tag-${schedule.region === "north" ? "north" : schedule.region === "south" ? "south" : "unknown"}`;
+  tag.textContent = schedule.region === "north" ? "北" : schedule.region === "south" ? "中南" : "待確認";
+  const body = document.createElement("span");
+  body.className = "body";
+  const top = document.createElement("span");
+  top.className = "top";
+  if (scheduleNeedsReview(schedule)) {
+    const mark = document.createElement("span");
+    mark.className = "review";
+    mark.textContent = "！";
+    top.appendChild(mark);
+  }
+  const when = document.createElement("span");
+  when.className = "when";
+  when.textContent = [schedule.time, schedule.action].filter(Boolean).join(" ") || "時間未填";
+  const routeText = document.createElement("span");
+  routeText.className = "route";
+  routeText.textContent = `${schedule.from || "未填"} → ${schedule.to || "未填"}`;
+  top.append(when, routeText);
+  const code = document.createElement("span");
+  code.className = "code";
+  code.textContent = schedule.instruments || "儀器未填";
+  body.append(top, code);
+  row.append(tag, body);
+  row.insertAdjacentHTML("beforeend", expanded
+    ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>'
+    : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>');
+  row.addEventListener("click", () => {
+    expandedPhoneIndex = expanded ? -1 : index;
+    renderPhoneList();
+  });
+  item.appendChild(row);
+  if (!expanded) return item;
+
+  const card = document.createElement("div");
+  card.className = "m-card";
+  const route = document.createElement("div");
+  route.className = "m-route";
+  route.textContent = `${schedule.from} → ${schedule.to}　${[schedule.time, schedule.action].filter(Boolean).join(" ")}`;
+  card.appendChild(route);
+  unknownPlacesOf(schedule).forEach((name) => card.appendChild(createPlaceFix(name, readOnly)));
+
+  const fields = document.createElement("div");
+  fields.className = "m-fields";
+  fields.innerHTML = `
+    <label>起點<input data-field="from"></label>
+    <label>終點<input data-field="to"></label>
+    <label>時間<input data-field="time" inputmode="numeric"></label>
+    <label>動作<select data-field="action"><option value="">空白</option><option value="送達">送達</option><option value="隔日送達">隔日送達</option><option value="取回">取回</option></select></label>
+    <label class="wide">儀器<input data-field="instruments"></label>
+    <label>運送<select data-field="delivery"><option value="cargo">物流貨運</option><option value="self">同仁自送</option><option value="company">公司物流自送</option><option value="ship">寄送</option></select></label>
+    <label>區域<select data-field="region"><option value="north">北區</option><option value="south">中南區</option><option value="unknown">待確認</option></select></label>
+    <label>聯絡人<input data-field="contact"></label>
+    <label>電話<input data-field="phone" inputmode="tel"></label>
+    <label class="wide">備註<input data-field="note"></label>`;
+  card.appendChild(fields);
+
+  const phone = String(schedule.phone || "").replace(/[^\d+]/g, "");
+  const contact = document.createElement("div");
+  contact.className = "m-contact";
+  const name = document.createElement("span");
+  name.textContent = schedule.contact || "業務";
+  const phoneText = document.createElement("span");
+  phoneText.className = "phone";
+  phoneText.textContent = schedule.phone || "";
+  contact.append(name, phoneText);
+  if (phone) {
+    const call = document.createElement("a");
+    call.className = "call-btn";
+    call.href = `tel:${phone}`;
+    call.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>撥號';
+    contact.appendChild(call);
+  }
+  card.appendChild(contact);
+
+  const actions = document.createElement("div");
+  actions.className = "m-actions";
+  if (scheduleNeedsReview(schedule)) actions.appendChild(createReviewButton(index, readOnly));
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "danger-btn";
+  remove.dataset.remove = "";
+  remove.textContent = "刪除這筆";
+  actions.appendChild(remove);
+  card.appendChild(actions);
+
+  bindScheduleFields(card, index, readOnly);
+  item.appendChild(card);
+  return item;
 }
 
 function updateSummaryText(visibleCount) {
@@ -610,9 +1158,259 @@ function updateSummaryText(visibleCount) {
   const southCount = schedules.filter((item) => item.region === "south").length;
   const companyCount = schedules.filter((item) => item.delivery === "company").length;
   const reviewCount = schedules.filter(scheduleNeedsReview).length;
+  const consolidateCount = buildConsolidationHints().length;
   const filterLabel = getScheduleFilterLabel();
   const filterText = scheduleRegionFilter.value === "all" ? "" : `，目前顯示 ${filterLabel} ${visibleCount} 筆`;
-  summaryText.textContent = `共 ${schedules.length} 筆，北區 ${northCount} 筆，中南區 ${southCount} 筆，公司物流自送 ${companyCount} 筆${reviewCount ? `，❗️待確認 ${reviewCount} 筆` : ""}${filterText}；表格依日期與區域排序`;
+  summaryText.textContent = `共 ${schedules.length} 筆，北區 ${northCount} 筆，中南區 ${southCount} 筆，公司物流自送 ${companyCount} 筆${reviewCount ? `，待確認 ${reviewCount} 筆` : ""}${consolidateCount ? `，可併成一趟 ${consolidateCount} 組` : ""}${filterText}；表格${deskOrder === "time" ? "依日期與時間" : deskOrder === "route" ? "依日期與路線" : "依日期與區域"}排序`;
+}
+
+// 同一天、起點與終點相同、動作相同的多趟運送（儀器、時間可以不同）：
+// 提醒「可併成一趟」並建議時間。運送方式也相同時，可在 App 內直接合併（會先詢問）；
+// 合併只改 App 和分享連結，Google 表單仍需手動修改。
+const CONSOLIDATE_ACTIONS = new Set(["送達", "隔日送達", "取回"]);
+
+function buildConsolidationHints() {
+  const groups = new Map();
+  schedules.forEach((schedule, index) => {
+    const from = normalizeText(schedule.from).trim();
+    const to = normalizeText(schedule.to).trim();
+    const date = String(schedule.date || "").trim();
+    if (!date || !CONSOLIDATE_ACTIONS.has(schedule.action)) return;
+    if (!from || !to || from === "未辨識" || to === "未辨識") return;
+    const key = [date, from, to, schedule.action].join("|");
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(index);
+  });
+
+  const hints = [];
+  groups.forEach((indexes, key) => {
+    if (indexes.length < 2) return;
+    const hint = describeConsolidation(indexes);
+    hint.key = key;
+    // 「不合併」記的是這組的內容；之後同路線多了或少了一筆、時間或儀器變了，會再提醒。
+    hint.dismissKey = [key, ...indexes
+      .map((index) => `${schedules[index].time}/${schedules[index].instruments}`)
+      .sort()].join("|");
+    if (dismissedHintKeys.has(hint.dismissKey)) return;
+    hints.push(hint);
+  });
+  return hints;
+}
+
+function describeConsolidation(indexes) {
+  const items = indexes
+    .map((index) => schedules[index])
+    .slice()
+    .sort((a, b) => getTimeSortValue(a.time) - getTimeSortValue(b.time));
+  const first = items[0];
+  const isPickup = first.action === "取回";
+  const timed = items.filter((item) => getTimeSortValue(item.time) !== Number.MAX_SAFE_INTEGER);
+  const suggestedTime = timed.length
+    ? (isPickup ? timed[timed.length - 1].time : timed[0].time)
+    : "";
+  const instruments = [...new Set(items.flatMap((item) => splitInstruments(item.instruments)))];
+  const contacts = [...new Set(items
+    .flatMap((item) => splitContactNames(item.contact || ""))
+    .filter((name) => name && name !== "業務"))];
+  const deliveries = new Set(items.map((item) => item.delivery));
+  const parts = items.map((item) => `${item.time || "時間未填"} ${item.instruments || "未填"}`);
+
+  const extras = [];
+  if (deliveries.size > 1 && deliveries.has("cargo")) extras.push("改用物流貨運");
+  if (contacts.length > 1) extras.push(`聯絡人 ${contacts.join("、")}`);
+
+  const times = new Set(items.map((item) => normalizeText(item.time || "").replace(/\s+/g, "")));
+  const sameDelivery = deliveries.size === 1;
+  const suggestedDelivery = deliveries.has("cargo") ? "cargo" : first.delivery;
+  const sameTime = times.size === 1;
+
+  const text = `${first.date} ${first.from} → ${first.to} 有 ${items.length} 趟${first.action}（${parts.join("、")}），` +
+    `建議併成一趟：${suggestedTime || "時間另定"} 一起${first.action} ${instruments.join("、") || "儀器"}` +
+    `${extras.length ? `，${extras.join("，")}` : ""}。` +
+    (sameDelivery
+      ? (sameTime ? "時間、運送方式都相同，可直接合併。" : "只有時間不同，可直接合併。")
+      : "運送方式不同，合併時可選要用哪一種。");
+  return { indexes, text, suggestedTime, suggestedDelivery, instruments, mergeable: true, sameTime, sameDelivery };
+}
+
+// 合併一組行程：保留最早那筆，儀器、備註、聯絡人取聯集，時間用 time。回傳新的 schedules 陣列。
+function mergeScheduleGroup(list, indexes, time, delivery) {
+  const ordered = indexes
+    .slice()
+    .sort((a, b) => getTimeSortValue(list[a].time) - getTimeSortValue(list[b].time) || a - b);
+  const items = ordered.map((index) => list[index]);
+  const unique = (values) => [...new Set(values.map((value) => String(value || "").trim()).filter(Boolean))];
+  const names = unique(items.flatMap((item) => splitContactNames(item.contact || "")));
+  const realNames = names.filter((name) => name !== "業務");
+  const entries = [];
+  items.forEach((item) => (item.contactEntries || []).forEach((entry) => {
+    if (entry?.name && !entries.some((known) => known.name === entry.name)) entries.push(entry);
+  }));
+  const merged = {
+    ...items[0],
+    time: time ?? items[0].time,
+    delivery: delivery ?? items[0].delivery,
+    instruments: unique(items.flatMap((item) => splitInstruments(item.instruments))).join("、"),
+    note: unique(items.map((item) => item.note)).join("、"),
+    contact: (realNames.length ? realNames : names).join("、") || items[0].contact,
+    phone: unique(items.flatMap((item) => splitPhoneNumbers(item.phone || ""))).join("、"),
+    contactEntries: entries,
+    parseWarning: items.some((item) => item.parseWarning),
+    warningAcknowledged: items.every((item) => !item.parseWarning || item.warningAcknowledged)
+  };
+  const drop = new Set(ordered.slice(1));
+  return list
+    .map((item, index) => (index === ordered[0] ? merged : item))
+    .filter((item, index) => !drop.has(index));
+}
+
+let pendingMerge = null;
+
+function openMergeDialog(hint) {
+  const dialog = document.getElementById("mergeDialog");
+  const items = hint.indexes
+    .map((index) => schedules[index])
+    .sort((a, b) => getTimeSortValue(a.time) - getTimeSortValue(b.time));
+  const first = items[0];
+  document.getElementById("mergeTitle").textContent = `合併 ${items.length} 筆成一趟？`;
+  document.getElementById("mergeRoute").textContent = `${first.date} ${first.from} → ${first.to} ${first.action}`;
+  const list = document.getElementById("mergeList");
+  list.innerHTML = "";
+  items.forEach((item) => {
+    const li = document.createElement("li");
+    li.textContent = `${item.time || "時間未填"}　${item.instruments || "未填"}${item.note ? `（${item.note}）` : ""}`;
+    list.appendChild(li);
+  });
+  const timeRow = document.getElementById("mergeTimeRow");
+  const timeSelect = document.getElementById("mergeTime");
+  timeSelect.innerHTML = "";
+  if (!hint.sameTime) {
+    const options = [...new Set(items.map((item) => item.time).filter(Boolean))];
+    options.forEach((value) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = value;
+      option.selected = value === hint.suggestedTime;
+      timeSelect.appendChild(option);
+    });
+  }
+  timeRow.hidden = hint.sameTime || !timeSelect.options.length;
+  const deliveryRow = document.getElementById("mergeDeliveryRow");
+  const deliverySelect = document.getElementById("mergeDelivery");
+  deliverySelect.value = hint.suggestedDelivery || first.delivery;
+  deliveryRow.hidden = hint.sameDelivery;
+  updateMergeResult(hint, first.time);
+  document.getElementById("mergeTimeWarn").hidden = hint.sameTime && hint.sameDelivery;
+  document.getElementById("mergeTimeWarn").innerHTML = [
+    hint.sameTime ? "" : "這幾筆<strong>時間不同</strong>，合併後只留一個時間。",
+    hint.sameDelivery ? "" : "這幾筆<strong>運送方式不同</strong>，合併後只留一種。"
+  ].join("") + "請確認已和聯絡人說好。";
+  pendingMerge = hint;
+  if (typeof dialog.showModal === "function") dialog.showModal();
+  else dialog.setAttribute("open", "");
+}
+
+function updateMergeResult(hint, fallbackTime) {
+  const timeSelect = document.getElementById("mergeTime");
+  const time = hint.sameTime ? fallbackTime : timeSelect.value || fallbackTime;
+  const deliverySelect = document.getElementById("mergeDelivery");
+  const deliveryText = hint.sameDelivery ? "" : `　${deliverySelect.selectedOptions[0]?.textContent || ""}`;
+  document.getElementById("mergeResult").textContent =
+    `合併後：${time || "時間未填"} 一起${schedules[hint.indexes[0]].action}　${hint.instruments.join("、") || "未填"}${deliveryText}`;
+}
+
+function closeMergeDialog() {
+  pendingMerge = null;
+  const dialog = document.getElementById("mergeDialog");
+  if (typeof dialog.close === "function") dialog.close();
+  else dialog.removeAttribute("open");
+}
+
+function confirmMerge() {
+  const hint = pendingMerge;
+  if (!hint) return closeMergeDialog();
+  const timeSelect = document.getElementById("mergeTime");
+  const time = hint.sameTime || !timeSelect.value ? undefined : timeSelect.value;
+  const delivery = hint.sameDelivery ? undefined : document.getElementById("mergeDelivery").value;
+  const keepAt = hint.indexes
+    .slice()
+    .sort((a, b) => getTimeSortValue(schedules[a].time) - getTimeSortValue(schedules[b].time) || a - b)[0];
+  const removedBefore = hint.indexes.filter((index) => index !== keepAt && index < keepAt).length;
+  schedules = mergeScheduleGroup(schedules, hint.indexes, time, delivery);
+  closeMergeDialog();
+  expandedPhoneIndex = -1;
+  syncReminderShown = true; // 合併視窗已提醒過要回表單修改
+  markUserEdit();
+  saveAppState();
+  markCollaborationDirty();
+  renderTable();
+  renderOutputs();
+  renderTracker({ keepSelection: true });
+  jumpToSchedule(keepAt - removedBefore);
+}
+
+document.getElementById("mergeTime").addEventListener("change", () => {
+  if (pendingMerge) updateMergeResult(pendingMerge, "");
+});
+document.getElementById("mergeDelivery").addEventListener("change", () => {
+  if (pendingMerge) updateMergeResult(pendingMerge, schedules[pendingMerge.indexes[0]]?.time || "");
+});
+document.getElementById("mergeCancelBtn").addEventListener("click", closeMergeDialog);
+document.getElementById("mergeConfirmBtn").addEventListener("click", confirmMerge);
+document.getElementById("mergeDialog").addEventListener("close", () => { pendingMerge = null; });
+
+function createConsolidationHintRow(hint) {
+  const row = document.createElement("tr");
+  row.className = "consolidate-hint";
+  const cell = document.createElement("td");
+  cell.colSpan = 12;
+  cell.appendChild(createHintButton(hint, "hint-inline"));
+  row.appendChild(cell);
+  return row;
+}
+
+// Tapping a 可併成一趟 hint outlines every trip of the group and scrolls to them one after another.
+const hintCursors = new Map();
+function createHintButton(hint, className) {
+  const box = document.createElement("div");
+  box.className = `hint-box ${className}`;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "hint-button";
+  const label = document.createElement("strong");
+  label.textContent = "可併成一趟";
+  const action = document.createElement("span");
+  action.className = "hint-action";
+  action.textContent = `點這裡標出這 ${hint.indexes.length} 筆`;
+  button.append(label, document.createTextNode(hint.text), action);
+  const key = hint.indexes.join(",");
+  button.addEventListener("click", () => {
+    const cursor = hintCursors.get(key) || 0;
+    hintCursors.set(key, cursor + 1);
+    pinHint(hint);
+    jumpToSchedule(hint.indexes[cursor % hint.indexes.length], hint.indexes);
+  });
+  box.appendChild(button);
+  const actions = document.createElement("div");
+  actions.className = "hint-actions";
+  if (!isSharedReadOnly()) box.appendChild(actions);
+  if (hint.mergeable && !isSharedReadOnly()) {
+    const merge = document.createElement("button");
+    merge.type = "button";
+    merge.className = "hint-merge";
+    merge.textContent = "直接合併";
+    merge.addEventListener("click", () => openMergeDialog(hint));
+    actions.appendChild(merge);
+  }
+  if (!isSharedReadOnly()) {
+    const skip = document.createElement("button");
+    skip.type = "button";
+    skip.className = "hint-skip";
+    skip.textContent = "不合併";
+    skip.addEventListener("click", () => dismissHint(hint));
+    actions.appendChild(skip);
+  }
+  return box;
 }
 
 function createRegionDivider(region) {
@@ -883,7 +1681,7 @@ async function importFromGoogleSheet(options = {}) {
       start: rangeStartInput.value,
       end: rangeEndInput.value
     });
-    const response = await fetch(`/api/schedules?${params}`);
+    const response = await apiFetch(`/api/schedules?${params}`);
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "無法讀取試算表");
 
@@ -891,6 +1689,9 @@ async function importFromGoogleSheet(options = {}) {
     rawInput.value = recordsToRawText(data.records || []);
     schedules = parseInput(rawInput.value);
     hasLocalEdits = false;
+    syncReminderShown = false;
+    phoneDayChosenByUser = false;
+    expandedPhoneIndex = -1;
     saveAppState();
     markCollaborationDirty();
     renderTable();
@@ -937,7 +1738,9 @@ function saveAppState() {
       rangeEnd: rangeEndInput.value,
       messageFormat: messageFormatSelect.value,
       scheduleRegionFilter: scheduleRegionFilter.value,
-      hasLocalEdits
+      hasLocalEdits,
+      pinnedHintKeys: [...pinnedHintKeys],
+      dismissedHintKeys: [...dismissedHintKeys]
     }));
   } catch {
     // The app remains usable when browser storage is unavailable.
@@ -953,6 +1756,8 @@ function restoreAppState() {
     schedules = normalizeScheduleArray(saved.schedules);
     importWarnings = Array.isArray(saved.importWarnings) ? saved.importWarnings : [];
     hasLocalEdits = saved.hasLocalEdits === true;
+    pinnedHintKeys = new Set(Array.isArray(saved.pinnedHintKeys) ? saved.pinnedHintKeys : []);
+    dismissedHintKeys = new Set(Array.isArray(saved.dismissedHintKeys) ? saved.dismissedHintKeys : []);
     if (saved.rangeStart) rangeStartInput.value = saved.rangeStart;
     if (saved.rangeEnd) rangeEndInput.value = saved.rangeEnd;
     if (saved.messageFormat === "traditional" || saved.messageFormat === "modern") {
@@ -1426,6 +2231,8 @@ function isSharedReadOnly() {
 function setShareButtonState(label, disabled = false) {
   shareEditBtn.textContent = label;
   shareEditBtn.disabled = disabled;
+  shareFab.lastChild.textContent = ` ${label}`;
+  shareFab.disabled = disabled;
 }
 
 function setEditorReadOnly(readOnly) {
@@ -1455,7 +2262,7 @@ async function buildShareUrl() {
 }
 
 async function createShortShareUrl(payload) {
-  const response = await fetch("/api/share-schedules", {
+  const response = await apiFetch("/api/share-schedules", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ payload })
@@ -1512,7 +2319,7 @@ async function loadServerSharedStateFromUrl() {
   if (!id) return false;
 
   try {
-    const response = await fetch(`/api/share-schedules?id=${encodeURIComponent(id)}`);
+    const response = await apiFetch(`/api/share-schedules?id=${encodeURIComponent(id)}`);
     const data = await response.json();
     if (!response.ok || !data.payload) throw new Error(data.error || "Unable to load share");
     applySharedState(data.payload);
@@ -1743,9 +2550,10 @@ function renderTracker(options = {}) {
   if (!instruments.length) {
     const option = document.createElement("option");
     option.value = "";
-    option.textContent = "請先產生行程";
+    option.textContent = "請先匯入行程";
     instrumentSelect.appendChild(option);
     renderTrackingResult();
+    renderBoard();
     return;
   }
 
@@ -1760,6 +2568,7 @@ function renderTracker(options = {}) {
     instrumentSelect.value = previousSelection;
   }
   renderTrackingResult();
+  renderBoard();
 }
 
 function renderWeeklyStatistics() {
@@ -1843,7 +2652,8 @@ function isBorrowingSchedule(schedule) {
   return (
     (schedule.action === "送達" || schedule.action === "隔日送達") &&
     Boolean(schedule.to) &&
-    !OFFICE_DESTINATIONS.has(schedule.to)
+    !OFFICE_DESTINATIONS.has(schedule.to) &&
+    matchCustomPlace(schedule.to)?.kind !== "site"
   );
 }
 
@@ -1927,8 +2737,9 @@ function renderTrackingResult() {
   trackingBody.innerHTML = "";
 
   if (!selected) {
-    trackingSummary.textContent = "調度次數：0次｜借用次數：0次";
+    trackingSummary.textContent = "點一台儀器看路線。";
     trackingText.value = "";
+    renderRouteCards([]);
     trackingBody.innerHTML = '<tr class="empty-row"><td colspan="6">請先在第一頁貼上資料並產生行程。</td></tr>';
     return;
   }
@@ -1943,6 +2754,7 @@ function renderTrackingResult() {
 
   if (!routes.length) {
     trackingText.value = "";
+    renderRouteCards([]);
     trackingBody.innerHTML = '<tr class="empty-row"><td colspan="6">找不到這個儀器的行程。</td></tr>';
     return;
   }
@@ -1966,6 +2778,9 @@ function renderTrackingResult() {
   });
 
   trackingText.value = buildTrackingText(selected, routes);
+  renderRouteCards(routes);
+  const last = routes[routes.length - 1];
+  trackingSummary.textContent = `借用 ${borrowingCount} 次・調度 ${routes.length} 趟・最後位置：${last.to || "未填"}`;
 }
 
 function scheduleHasInstrument(schedule, selected) {
@@ -2134,11 +2949,12 @@ function formatTraditionalSchedule(item) {
   const warning = scheduleNeedsReview(item) ? "❗️ " : "";
   const contact = item.contact || "業務";
   const contactLine = `聯絡人_ @${contact}${item.phone ? `_${item.phone}` : ""}`;
+  const from = item.from;
   const route = item.delivery === "ship"
-    ? `${item.from} 寄送 ${item.to}`
+    ? `${from} 寄送 ${item.to}`
     : item.action === "取回"
-    ? `${item.from}${suffix} 至 ${item.to}`
-    : `${item.from} 至 ${item.to}${suffix}`;
+    ? `${from}${suffix} 至 ${item.to}`
+    : `${from} 至 ${item.to}${suffix}`;
   const lines = [
     `${warning}${route}`,
     contactLine,
@@ -2151,11 +2967,12 @@ function formatTraditionalSchedule(item) {
 function formatModernSchedule(item) {
   const suffix = formatTimeAction(item);
   const warning = scheduleNeedsReview(item) ? "❗️ " : "";
+  const from = item.from;
   const route = item.delivery === "ship"
-    ? `${item.from} 寄送 ${item.to}`
+    ? `${from} 寄送 ${item.to}`
     : item.action === "取回"
-    ? `${item.from}${suffix} 至 ${item.to}`
-    : `${item.from} 至 ${item.to}${suffix}`;
+    ? `${from}${suffix} 至 ${item.to}`
+    : `${from} 至 ${item.to}${suffix}`;
   const lines = [
     `${warning}📍 ${route}`,
     `👤 聯絡人： @${item.contact || "業務"}`
@@ -2185,6 +3002,383 @@ function formatTimeAction(item) {
   return `（${item.action}）`;
 }
 
+
+// ---------- 地點清單 (V3.1.0) ----------
+
+async function loadPlaces() {
+  try {
+    const response = await apiFetch("/api/places");
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "地點清單讀取失敗");
+    applyPlacesData(data);
+  } catch (error) {
+    setPlacesStatus(error.status === 401 ? "" : (error.message || "地點清單讀取失敗"), true);
+  }
+}
+
+function applyPlacesData(data) {
+  customPlaces = Array.isArray(data.places) ? data.places : [];
+  placesLog = Array.isArray(data.log) ? data.log : [];
+  // Re-classify only schedules still waiting for a region, so a region chosen by hand is kept.
+  schedules.forEach((schedule) => {
+    if (schedule.region === "unknown") schedule.region = classifyRouteRegion(schedule.from, schedule.to);
+  });
+  saveAppState();
+  renderTable();
+  renderOutputs();
+  renderTracker({ keepSelection: true });
+  renderPlaces();
+}
+
+async function savePlaceChange(change) {
+  setPlacesStatus("儲存中…");
+  try {
+    const response = await apiFetch("/api/places", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(change)
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "儲存失敗，請稍後再試。");
+    applyPlacesData(data);
+    setPlacesStatus("已儲存，所有人下次匯入都會套用。");
+    return true;
+  } catch (error) {
+    setPlacesStatus(error.message || "儲存失敗，請稍後再試。", true);
+    setImportStatus(error.message || "地點儲存失敗，請稍後再試。", true);
+    return false;
+  }
+}
+
+function setPlacesStatus(message, isError = false) {
+  const status = document.getElementById("placesStatus");
+  status.textContent = message;
+  status.style.color = isError ? "var(--danger)" : "";
+}
+
+function regionLabel(region) {
+  return region === "north" ? "北區" : region === "south" ? "中南區" : "待確認";
+}
+
+async function setPlaceRegion(name, region, isSite) {
+  const label = isSite ? "寄送點／辦公室（不算借用）" : "醫院";
+  if (!window.confirm(`以後所有人匯入時，「${name}」都算${regionLabel(region)}的${label}。確定嗎？`)) return;
+  await savePlaceChange({ action: "upsert", name, region, kind: isSite ? "site" : "hospital" });
+}
+
+function unknownPlacesOf(schedule) {
+  return [schedule.from]
+    .map((value) => normalizeText(value).replace(/\s+/g, "").trim())
+    .filter((value) => value && value !== "未辨識")
+    .filter((value) => classifyRegion(value) === "unknown" && !OFFICE_DESTINATIONS.has(value));
+}
+
+function createPlaceFix(name, readOnly) {
+  const box = document.createElement("div");
+  box.className = "place-fix";
+  const text = document.createElement("span");
+  text.textContent = `「${name}」不在地點清單：`;
+  const siteLabel = document.createElement("label");
+  const site = document.createElement("input");
+  site.type = "checkbox";
+  siteLabel.append(site, document.createTextNode("不是醫院"));
+  const north = document.createElement("button");
+  north.type = "button";
+  north.className = "north";
+  north.textContent = "設為北區";
+  const south = document.createElement("button");
+  south.type = "button";
+  south.className = "south";
+  south.textContent = "設為中南區";
+  north.disabled = south.disabled = site.disabled = readOnly;
+  north.addEventListener("click", () => setPlaceRegion(name, "north", site.checked));
+  south.addEventListener("click", () => setPlaceRegion(name, "south", site.checked));
+  box.append(text, north, south, siteLabel);
+  return box;
+}
+
+function renderPlaces() {
+  const body = document.getElementById("placesBody");
+  body.innerHTML = "";
+  if (!customPlaces.length) {
+    body.innerHTML = '<tr class="empty-row"><td colspan="5">還沒有自己新增的地點。</td></tr>';
+  }
+  customPlaces.forEach((place) => {
+    const row = document.createElement("tr");
+    const name = document.createElement("td");
+    name.textContent = place.name;
+    const regionCell = document.createElement("td");
+    const select = document.createElement("select");
+    select.setAttribute("aria-label", `${place.name} 的區域`);
+    [["north", "北區"], ["south", "中南區"]].forEach(([value, label]) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      select.appendChild(option);
+    });
+    select.value = place.region;
+    select.addEventListener("change", () => savePlaceChange({ action: "upsert", name: place.name, region: select.value, kind: place.kind }));
+    regionCell.appendChild(select);
+    const kind = document.createElement("td");
+    kind.textContent = place.kind === "site" ? "寄送點／辦公室" : "醫院";
+    const updated = document.createElement("td");
+    updated.textContent = formatDisplayDateTime(place.updatedAt);
+    const actions = document.createElement("td");
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "icon-btn";
+    remove.textContent = "×";
+    remove.setAttribute("aria-label", `刪除 ${place.name}`);
+    remove.addEventListener("click", () => {
+      if (window.confirm(`刪除「${place.name}」？刪除後它會回到待確認。`)) savePlaceChange({ action: "delete", name: place.name });
+    });
+    actions.appendChild(remove);
+    row.append(name, regionCell, kind, updated, actions);
+    body.appendChild(row);
+  });
+
+  const log = document.getElementById("placesLog");
+  log.innerHTML = "";
+  placesLog.slice(0, 30).forEach((entry) => {
+    const item = document.createElement("li");
+    const verb = entry.action === "add" ? "新增" : entry.action === "delete" ? "刪除" : "修改";
+    const kindText = entry.kind === "site" ? "寄送點" : "醫院";
+    const fromText = entry.from ? `（原本 ${regionLabel(entry.from.region)}）` : "";
+    item.textContent = `${formatDisplayDateTime(entry.at)}　${verb}「${entry.name}」${entry.action === "delete" ? "" : `：${regionLabel(entry.region)}${kindText}`}${fromText}`;
+    log.appendChild(item);
+  });
+  if (!placesLog.length) log.innerHTML = "<li>還沒有修改紀錄。</li>";
+}
+
+document.getElementById("builtinNorth").textContent = NORTH_PLACES.join("、");
+document.getElementById("builtinSouth").textContent = SOUTH_PLACES.join("、");
+document.getElementById("placeForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const nameInput = document.getElementById("placeName");
+  const ok = await savePlaceChange({
+    action: "upsert",
+    name: nameInput.value,
+    region: document.getElementById("placeRegion").value,
+    kind: document.getElementById("placeKind").checked ? "site" : "hospital"
+  });
+  if (ok) {
+    nameInput.value = "";
+    document.getElementById("placeKind").checked = false;
+  }
+});
+
+// ---------- 儀器總覽 (V3.1.0): rows = instruments, columns = days of the selected range ----------
+
+function placeKindRegion(name) {
+  const value = normalizeText(name).replace(/\s+/g, "").trim();
+  if (!value || value === "未辨識") return "review";
+  if (OFFICE_DESTINATIONS.has(value) || matchCustomPlace(value)?.kind === "site") return "office";
+  const region = classifyRegion(value);
+  return region === "unknown" ? "review" : region;
+}
+
+function buildBoardRows() {
+  const days = getRangeDays();
+  const labels = days.map(monthDayLabel);
+  const rows = getAvailableInstruments().map((instrument) => {
+    const trips = schedules
+      .filter((schedule) => scheduleHasInstrument(schedule, instrument))
+      .slice()
+      .sort(compareSchedulesForTracking);
+    const cells = labels.map(() => ({ place: "", detail: [], kind: "", stay: false }));
+    trips.forEach((trip) => {
+      const dayIndex = labels.indexOf(trip.date);
+      if (dayIndex < 0) return;
+      const isPickup = trip.action === "取回";
+      const hospital = isPickup ? trip.from : trip.to;
+      const cell = cells[dayIndex];
+      cell.place = cell.place && cell.place !== hospital ? `${cell.place}・${hospital}` : hospital;
+      const verb = isPickup ? "取" : trip.action ? "送" : "";
+      cell.detail.push(`${verb}${String(trip.time || "").replace(":", "")}`.trim());
+      const kind = scheduleNeedsReview(trip) ? "review" : placeKindRegion(hospital);
+      cell.kind = cell.kind === "review" ? "review" : kind;
+    });
+    // Days between a delivery to a hospital and a later pickup from that same hospital: the instrument stays there.
+    // Without such a pickup in range nothing is assumed (the pickup may be outside the range or not written yet).
+    trips.forEach((trip, tripIndex) => {
+      const delivered = trip.action === "送達" || trip.action === "隔日送達";
+      const start = labels.indexOf(trip.date);
+      if (!delivered || start < 0 || placeKindRegion(trip.to) === "office") return;
+      const next = trips[tripIndex + 1];
+      const end = next ? labels.indexOf(next.date) : -1;
+      if (!next || next.action !== "取回" || normalizeText(next.from).trim() !== normalizeText(trip.to).trim() || end <= start + 1) return;
+      for (let i = start + 1; i < end; i += 1) {
+        if (cells[i].place) continue;
+        cells[i].place = trip.to;
+        cells[i].kind = scheduleNeedsReview(trip) ? "review" : placeKindRegion(trip.to);
+        cells[i].stay = true;
+      }
+    });
+    const firstRegion = trips.find((trip) => trip.region === "north" || trip.region === "south")?.region || "unknown";
+    return { instrument, cells, region: firstRegion, trips };
+  });
+  return { days, rows };
+}
+
+function renderBoard() {
+  if (!boardBody) return;
+  const { days, rows } = buildBoardRows();
+  const weekdays = ["日", "一", "二", "三", "四", "五", "六"];
+  boardHead.innerHTML = "";
+  const first = document.createElement("th");
+  first.textContent = "儀器";
+  boardHead.appendChild(first);
+  days.forEach((date) => {
+    const th = document.createElement("th");
+    th.textContent = `${monthDayLabel(date)} ${weekdays[date.getDay()]}`;
+    if (date.getDay() === 0 || date.getDay() === 6) th.className = "weekend";
+    boardHead.appendChild(th);
+  });
+
+  boardBody.innerHTML = "";
+  const query = normalizeText(boardSearch.value).trim().toLocaleLowerCase();
+  const filter = scheduleRegionFilter.value || "all";
+  const visible = rows.filter((row) =>
+    (filter === "all" || row.region === filter) &&
+    (!query || row.instrument.toLocaleLowerCase().includes(query) ||
+      row.cells.some((cell) => cell.place.toLocaleLowerCase().includes(query))));
+  if (!visible.length) {
+    boardBody.innerHTML = `<tr class="empty-row"><td colspan="${days.length + 1}">${schedules.length ? "沒有符合的儀器。" : "匯入行程後，這裡會顯示每台儀器每天在哪裡。"}</td></tr>`;
+    return;
+  }
+  [["north", "北區"], ["south", "中南區"], ["unknown", "區域待確認"]].forEach(([region, label]) => {
+    const group = visible.filter((row) => row.region === region);
+    if (!group.length) return;
+    const band = document.createElement("tr");
+    band.className = `board-band ${region}`;
+    const bandCell = document.createElement("td");
+    bandCell.colSpan = days.length + 1;
+    bandCell.textContent = label;
+    band.appendChild(bandCell);
+    boardBody.appendChild(band);
+    group.forEach((row) => {
+      const tr = document.createElement("tr");
+      tr.className = "board-row";
+      if (instrumentSelect.value === row.instrument) tr.classList.add("selected");
+      tr.tabIndex = 0;
+      tr.setAttribute("aria-label", `${row.instrument}，看路線`);
+      const code = document.createElement("td");
+      code.className = "code";
+      code.textContent = row.instrument;
+      tr.appendChild(code);
+      row.cells.forEach((cell) => {
+        const td = document.createElement("td");
+        const box = document.createElement("div");
+        box.className = `cell ${cell.place ? cell.kind : ""}${cell.stay ? " stay" : ""}`;
+        if (cell.place) {
+          const place = document.createElement("b");
+          place.textContent = cell.place;
+          const detail = document.createElement("small");
+          detail.textContent = cell.stay ? "留在醫院" : cell.detail.join(" ");
+          box.append(place, detail);
+          box.title = `${cell.place} ${detail.textContent}`;
+        }
+        td.appendChild(box);
+        tr.appendChild(td);
+      });
+      const select = () => {
+        instrumentSelect.value = row.instrument;
+        renderTrackingResult();
+        renderBoard();
+        if (isPhoneLayout()) document.querySelector(".tracking-pane")?.scrollIntoView?.({ behavior: "smooth" });
+      };
+      tr.addEventListener("click", select);
+      tr.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          select();
+        }
+      });
+      boardBody.appendChild(tr);
+    });
+  });
+}
+
+// ---------- 第一次使用教學 (V3.1.0) ----------
+
+const TOUR_STEPS = [
+  { selector: "#sheetImportBtn", title: "自動匯入這週的試算表", text: "打開 App 會自動匯入。要重新抓最新資料，或改了日期範圍，就按這裡。" },
+  { selector: "#regionSeg", title: "切換區域", text: "全區、北區、中南區切換顯示，LINE 訊息會分北區和中南區兩份。" },
+  { selector: "#scheduleBody", phoneSelector: "#phoneList", title: "直接修改行程", text: "每一筆都可以直接改。手機上點一列展開，可以修改，也可以直接撥電話給聯絡人。" },
+  { selector: "#alertsBar", title: "提醒", text: "「待確認」是起點不在地點清單，可直接設定區域；「可併成一趟」表示同路線有多趟，運送方式相同時可按「直接合併」，合併後記得回表單修改；確定不合併就按「不合併」。點提醒會標出那幾筆，橘框會一直留著。" },
+  { selector: "#shareEditBtn", phoneSelector: "#shareFab", title: "分享到 LINE", text: "改好後按這裡，會產生連結和日期。同事點連結登入後，可以看到你的修改並接著編輯。" },
+  { selector: ".tab-btn[data-page='boardPage']", title: "儀器總覽", text: "看每台儀器這幾天在哪家醫院，點一台看完整路線。教學可以在「說明」重看。" }
+];
+let tourIndex = -1;
+let tourTarget = null;
+
+function maybeStartTour() {
+  if (!loginScreen.hidden) return;
+  try {
+    if (localStorage.getItem(TOUR_STORAGE_KEY)) return;
+  } catch {
+    return;
+  }
+  startTour();
+}
+
+function startTour() {
+  showPage("schedulePage");
+  tourIndex = -1;
+  document.getElementById("tourOverlay").hidden = false;
+  nextTourStep();
+}
+
+function visibleTourSteps() {
+  return TOUR_STEPS
+    .map((step) => ({ ...step, element: document.querySelector(isPhoneLayout() && step.phoneSelector ? step.phoneSelector : step.selector) }))
+    .filter((step) => step.element && (step.element.offsetParent !== null || step.element.getClientRects?.().length));
+}
+
+function nextTourStep() {
+  const steps = visibleTourSteps();
+  tourTarget?.classList.remove("tour-target");
+  tourIndex += 1;
+  if (tourIndex >= steps.length) {
+    endTour();
+    return;
+  }
+  const step = steps[tourIndex];
+  tourTarget = step.element;
+  tourTarget.classList.add("tour-target");
+  tourTarget.scrollIntoView?.({ block: "center" });
+  document.getElementById("tourStep").textContent = `${tourIndex + 1} / ${steps.length}`;
+  document.getElementById("tourTitle").textContent = step.title;
+  document.getElementById("tourText").textContent = step.text;
+  document.getElementById("tourNextBtn").textContent = tourIndex === steps.length - 1 ? "開始使用" : "下一步";
+  const card = document.getElementById("tourCard");
+  card.hidden = false;
+  const rect = tourTarget.getBoundingClientRect?.() || { top: 0, bottom: 0, left: 0 };
+  const below = rect.bottom + 16;
+  const fitsBelow = below + 220 < window.innerHeight;
+  card.style.top = fitsBelow ? `${below}px` : "";
+  card.style.bottom = fitsBelow ? "" : `${Math.max(16, window.innerHeight - rect.top + 16)}px`;
+  card.style.left = `${Math.min(Math.max(20, rect.left), Math.max(20, window.innerWidth - 380))}px`;
+}
+
+function endTour() {
+  tourTarget?.classList.remove("tour-target");
+  tourTarget = null;
+  document.getElementById("tourOverlay").hidden = true;
+  document.getElementById("tourCard").hidden = true;
+  try {
+    localStorage.setItem(TOUR_STORAGE_KEY, "1");
+  } catch {
+    // Shown again next time when storage is unavailable.
+  }
+}
+
+document.getElementById("tourNextBtn").addEventListener("click", nextTourStep);
+document.getElementById("tourSkipBtn").addEventListener("click", endTour);
+document.getElementById("tourStartBtn").addEventListener("click", startTour);
+
+// ---------- Startup (kept last so every function and constant above exists) ----------
+
 renderTable();
 renderOutputs();
 renderTracker();
@@ -2193,14 +3387,274 @@ const hasSharedScheduleUrl = new URLSearchParams(location.search).has(SHARE_QUER
   || new URLSearchParams(location.search).has(COLLAB_QUERY_KEY)
   || location.hash.startsWith(SHARE_HASH_PREFIX);
 const isLocalHost = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
-// Kept edits only matter while their date range has not ended; an outdated
-// range (e.g. last week's edits) falls back to the normal automatic import.
-const localEditsStillCurrent = hasLocalEdits && schedules.length > 0 &&
-  rangeEndInput.value >= formatDateInput(new Date());
-if (location.protocol !== "file:" && !isLocalHost && !hasSharedScheduleUrl) {
+
+function runAutoImport() {
+  if (location.protocol === "file:" || isLocalHost || hasSharedScheduleUrl) return;
+  // Kept edits only matter while their date range has not ended; an outdated
+  // range (e.g. last week's edits) falls back to the normal automatic import.
+  const localEditsStillCurrent = hasLocalEdits && schedules.length > 0 &&
+    rangeEndInput.value >= formatDateInput(new Date());
   if (localEditsStillCurrent) {
     setImportStatus("已保留上次的編輯內容，未自動匯入。需要試算表最新資料時，請按「從試算表匯入」。");
   } else {
     importFromGoogleSheet({ auto: true });
   }
 }
+
+if (location.protocol === "file:" || isLocalHost) {
+  // Local development: no login, mock sharing only.
+  hideLogin();
+} else if (getAuthToken()) {
+  hideLogin();
+  startAfterLogin();
+} else {
+  showLogin();
+}
+
+
+// ---------- 儀器路線：每天一張卡 (V3.1.0, user choice 2026-11-29 option B) ----------
+
+function routeNode(name) {
+  const node = document.createElement("span");
+  const kind = placeKindRegion(name);
+  node.className = `route-node ${kind === "office" ? "office" : kind}`;
+  node.textContent = name || "未填";
+  return node;
+}
+
+function routeArrow(trip) {
+  const arrow = document.createElement("span");
+  arrow.className = `route-arrow${trip.action === "取回" ? " back" : ""}`;
+  const time = document.createElement("b");
+  time.textContent = trip.time || "時間未填";
+  const line = document.createElement("i");
+  line.setAttribute("aria-hidden", "true");
+  const verb = document.createElement("small");
+  verb.textContent = trip.action || "移動";
+  arrow.append(time, line, verb);
+  return arrow;
+}
+
+function hoursBetween(start, end) {
+  const a = getTimeSortValue(start);
+  const b = getTimeSortValue(end);
+  if (a === Number.MAX_SAFE_INTEGER || b === Number.MAX_SAFE_INTEGER || b <= a) return "";
+  const minutes = b - a;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? `${hours} 小時 ${rest} 分` : `${hours} 小時`;
+}
+
+function describeDayStay(trips) {
+  const notes = [];
+  trips.forEach((trip, index) => {
+    const delivered = trip.action === "送達" || trip.action === "隔日送達";
+    if (!delivered || placeKindRegion(trip.to) === "office") return;
+    const pickup = trips.slice(index + 1).find((next) => next.action === "取回" && next.from === trip.to);
+    if (pickup) {
+      const duration = hoursBetween(trip.time, pickup.time);
+      notes.push(`在${trip.to}${duration ? ` ${duration}` : ""}`);
+    } else {
+      notes.push(`留在${trip.to}過夜`);
+    }
+  });
+  return notes.join("・");
+}
+
+function renderRouteCards(routes) {
+  const box = document.getElementById("routeCards");
+  if (!box) return;
+  box.innerHTML = "";
+  if (!routes.length) {
+    box.innerHTML = '<p class="muted">沒有這台儀器的行程。</p>';
+    return;
+  }
+  const labels = getRangeDays().map(monthDayLabel);
+  const dates = [...new Set(routes.map((route) => route.date || "未填日期"))];
+  const weekdays = ["日", "一", "二", "三", "四", "五", "六"];
+  const range = getSelectedDateRange();
+  let lastPlace = "";
+
+  const addIdle = (fromLabel, toLabel) => {
+    if (!lastPlace) return;
+    const idle = document.createElement("div");
+    idle.className = "route-idle";
+    const span = document.createElement("span");
+    const where = placeKindRegion(lastPlace) === "office" ? `在${lastPlace}` : `留在${lastPlace}`;
+    span.textContent = fromLabel === toLabel ? `${fromLabel} ${where}` : `${fromLabel} – ${toLabel} ${where}`;
+    idle.appendChild(span);
+    box.appendChild(idle);
+  };
+
+  dates.forEach((date, dateIndex) => {
+    // Days in the range with no trip between the previous trip day and this one.
+    const from = labels.indexOf(dates[dateIndex - 1]);
+    const to = labels.indexOf(date);
+    if (dateIndex > 0 && from >= 0 && to > from + 1) addIdle(labels[from + 1], labels[to - 1]);
+
+    const trips = routes.filter((route) => (route.date || "未填日期") === date);
+    const card = document.createElement("article");
+    card.className = "route-card";
+    if (trips.some(scheduleNeedsReview)) card.classList.add("review");
+    const head = document.createElement("div");
+    head.className = "route-card-head";
+    const day = document.createElement("strong");
+    day.textContent = date;
+    const resolved = resolveScheduleDate(date, range);
+    const week = document.createElement("span");
+    week.className = "week";
+    week.textContent = resolved ? `週${weekdays[resolved.getDay()]}` : "";
+    const who = document.createElement("span");
+    who.className = "who";
+    const contacts = [...new Set(trips.map((trip) => trip.contact).filter((name) => name && name !== "業務"))];
+    who.textContent = contacts.length ? `聯絡人 ${contacts.join("、")}` : "";
+    head.append(day, week, who);
+
+    const chain = document.createElement("div");
+    chain.className = "route-chain";
+    let previousTo = null;
+    trips.forEach((trip) => {
+      if (previousTo === null || previousTo !== trip.from) {
+        if (previousTo !== null) {
+          const gap = document.createElement("span");
+          gap.className = "route-gap";
+          gap.textContent = "⋯";
+          chain.appendChild(gap);
+        }
+        chain.appendChild(routeNode(trip.from));
+      }
+      chain.append(routeArrow(trip), routeNode(trip.to));
+      previousTo = trip.to;
+    });
+    card.append(head, chain);
+
+    const stay = describeDayStay(trips);
+    if (stay) {
+      const foot = document.createElement("div");
+      foot.className = "route-foot";
+      foot.textContent = stay;
+      card.appendChild(foot);
+    }
+    box.appendChild(card);
+    lastPlace = trips[trips.length - 1].to || lastPlace;
+  });
+
+  // Remaining days of the range after the last trip.
+  const lastIndex = labels.indexOf(dates[dates.length - 1]);
+  if (lastIndex >= 0 && lastIndex < labels.length - 1) addIdle(labels[lastIndex + 1], labels[labels.length - 1]);
+}
+
+
+// 依路線排列：送達某家醫院後，緊接著放「從那家醫院出發」的下一趟（取回或轉台），一路接到回辦公室。
+// 優先接上有相同儀器的那一趟；其他行程仍依時間排在各自的串接之間。
+function chainByRoute(timeOrdered) {
+  const placed = new Set();
+  const order = [];
+  const continues = new Set();
+  const placeKey = (value) => normalizeText(value).replace(/\s+/g, "").trim();
+  timeOrdered.forEach((start) => {
+    if (placed.has(start)) return;
+    placed.add(start);
+    order.push(start);
+    let current = schedules[start];
+    while (current && placeKindRegion(current.to) !== "office") {
+      const here = placeKey(current.to);
+      const candidates = timeOrdered.filter((index) => !placed.has(index) && placeKey(schedules[index].from) === here);
+      if (!candidates.length) break;
+      const instruments = new Set(splitInstruments(current.instruments));
+      const next = candidates.find((index) => splitInstruments(schedules[index].instruments).some((code) => instruments.has(code))) ?? candidates[0];
+      placed.add(next);
+      order.push(next);
+      continues.add(next);
+      current = schedules[next];
+    }
+  });
+  return { order, continues };
+}
+
+document.querySelectorAll("#phoneOrderSeg [data-order]").forEach((button) => {
+  button.addEventListener("click", () => {
+    phoneOrder = button.dataset.order;
+    try {
+      localStorage.setItem(PHONE_ORDER_KEY, phoneOrder);
+    } catch {
+      // Falls back to time order next visit.
+    }
+    expandedPhoneIndex = -1;
+    renderPhoneList();
+  });
+});
+
+
+// 電腦版「時間順序／依路線」：依日期分段，每天內照時間或串接路線。
+function orderByDay(indexes, mode) {
+  const labels = getRangeDays().map(monthDayLabel);
+  const dayRank = (date) => {
+    const rank = labels.indexOf(date);
+    return rank >= 0 ? rank : labels.length + 1;
+  };
+  const days = [...new Set(indexes.map((index) => schedules[index].date))]
+    .sort((a, b) => dayRank(a) - dayRank(b) || compareDate(a, b));
+  const order = [];
+  const continues = new Set();
+  days.forEach((date) => {
+    const timeOrdered = indexes
+      .filter((index) => schedules[index].date === date)
+      .sort((a, b) => getTimeSortValue(schedules[a].time) - getTimeSortValue(schedules[b].time) || a - b);
+    if (mode === "route") {
+      const chained = chainByRoute(timeOrdered);
+      order.push(...chained.order);
+      chained.continues.forEach((index) => continues.add(index));
+    } else {
+      order.push(...timeOrdered);
+    }
+  });
+  return { order, continues };
+}
+
+function createDayDivider(date) {
+  const row = document.createElement("tr");
+  row.className = "region-divider day-divider";
+  const cell = document.createElement("td");
+  cell.colSpan = 12;
+  const resolved = resolveScheduleDate(date, getSelectedDateRange());
+  const weekdays = ["日", "一", "二", "三", "四", "五", "六"];
+  cell.textContent = date ? `${date}${resolved ? `（${weekdays[resolved.getDay()]}）` : ""}` : "日期未填";
+  row.appendChild(cell);
+  return row;
+}
+
+document.querySelectorAll("#deskOrderSeg [data-order]").forEach((button) => {
+  button.addEventListener("click", () => {
+    deskOrder = button.dataset.order;
+    try {
+      localStorage.setItem(DESK_ORDER_KEY, deskOrder);
+    } catch {
+      // Falls back to 依區域 next visit.
+    }
+    renderTableRows();
+  });
+});
+
+
+// ---------- 提醒：App 內的修改不會回寫 Google 表單 ----------
+
+let syncReminderShown = false;
+
+function markUserEdit() {
+  hasLocalEdits = true;
+  document.getElementById("syncBanner").hidden = false;
+  if (syncReminderShown) return;
+  syncReminderShown = true;
+  const dialog = document.getElementById("syncDialog");
+  if (typeof dialog.showModal === "function") dialog.showModal();
+  else dialog.setAttribute("open", "");
+}
+
+function closeSyncDialog() {
+  const dialog = document.getElementById("syncDialog");
+  if (typeof dialog.close === "function") dialog.close();
+  else dialog.removeAttribute("open");
+}
+
+document.getElementById("syncConfirmBtn").addEventListener("click", closeSyncDialog);

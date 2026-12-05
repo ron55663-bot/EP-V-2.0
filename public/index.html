@@ -2,226 +2,355 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0f5156">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0e7c6b">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="儀器排程">
-  <title>Line 儀器行程產生器</title>
+  <title>EP 行程工作台</title>
   <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
   <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&amp;family=Manrope:wght@300;500;700&amp;display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <main class="app-shell">
-    <header class="app-header">
-      <div class="brand-mark" aria-hidden="true">EP</div>
-      <div>
-        <p class="app-kicker">設備物流調度</p>
-        <h1>行程工作台</h1>
-      </div>
-    </header>
+  <section id="loginScreen" class="login-screen" hidden>
+    <form id="loginForm" class="login-card">
+      <span class="brand">EP</span>
+      <h1>行程工作台</h1>
+      <p>請輸入帳號密碼。同一台裝置登入後會記住 30 天。</p>
+      <label>帳號<input id="loginUser" name="username" autocomplete="username" required></label>
+      <label>密碼<input id="loginPassword" name="password" type="password" autocomplete="current-password" required></label>
+      <p id="loginError" class="form-error" aria-live="polite"></p>
+      <button id="loginSubmit" type="submit" class="primary-btn">登入</button>
+    </form>
+  </section>
 
-    <nav class="page-tabs" role="tablist" aria-label="功能頁面">
-      <button class="tab-btn active" type="button" role="tab" aria-selected="true" data-page="messagePage">
-        <span class="tab-icon" aria-hidden="true">⌂</span>
-        <span class="tab-label">首頁</span>
+  <div class="app-shell" id="appShell">
+    <nav class="app-nav" aria-label="主要功能">
+      <span class="brand nav-brand">EP</span>
+      <button class="tab-btn active" type="button" data-page="schedulePage" aria-current="page">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>
+        <span>排程</span>
       </button>
-      <button class="tab-btn" type="button" role="tab" aria-selected="false" data-page="messagePage">
-        <span class="tab-icon" aria-hidden="true">▦</span>
-        <span class="tab-label">排程編輯與分享</span>
+      <button class="tab-btn" type="button" data-page="boardPage">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 4v16"/></svg>
+        <span>儀器總覽</span>
       </button>
-      <button class="tab-btn" type="button" role="tab" aria-selected="false" data-page="trackingPage">
-        <span class="tab-icon" aria-hidden="true">↝</span>
-        <span class="tab-label">物流設備路徑追蹤</span>
+      <button class="tab-btn" type="button" data-page="helpPage">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17v.5"/></svg>
+        <span>說明</span>
       </button>
+      <span class="nav-version" id="appVersion"></span>
     </nav>
 
-    <section id="messagePage" class="page-view active">
-    <section class="workspace">
-      <textarea id="rawInput" class="visually-hidden" spellcheck="false" tabindex="-1"></textarea>
+    <main class="app-main">
+      <!-- 排程 -->
+      <section id="schedulePage" class="page-view active">
+        <header class="page-head">
+          <div class="page-title">
+            <p class="kicker">排程輸出</p>
+            <h1 id="rangeTitle" class="range-title">—</h1>
+          </div>
+          <div class="toolbar">
+            <div class="date-range">
+              <label>開始<input id="rangeStart" type="date"></label>
+              <span aria-hidden="true">–</span>
+              <label>結束<input id="rangeEnd" type="date"></label>
+            </div>
+            <button id="sheetImportBtn" type="button" class="ghost-btn">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5l2 2M20 12a8 8 0 0 1-14 5l-2-2M20 4v5h-5M4 20v-5h5"/></svg>
+              從試算表匯入
+            </button>
+            <div class="segmented" role="group" aria-label="顯示區域" id="regionSeg">
+              <button type="button" data-region="all" aria-pressed="true">全區</button>
+              <button type="button" data-region="north" aria-pressed="false">北區</button>
+              <button type="button" data-region="south" aria-pressed="false">中南區</button>
+            </div>
+            <select id="scheduleRegionFilter" class="visually-hidden" tabindex="-1" aria-hidden="true">
+              <option value="all">全區</option>
+              <option value="north">北區</option>
+              <option value="south">中南區</option>
+            </select>
+            <button id="shareEditBtn" type="button" class="primary-btn desk-only">分享排程</button>
+          </div>
+        </header>
 
-      <div class="edit-pane">
-        <div class="data-controls">
-          <div class="date-range">
-            <label for="rangeStart">開始日期
-              <input id="rangeStart" type="date">
-            </label>
-            <label for="rangeEnd">結束日期
-              <input id="rangeEnd" type="date">
-            </label>
+        <p id="importStatus" class="status-line" aria-live="polite"></p>
+        <p id="shareStatus" class="status-line" aria-live="polite"></p>
+        <div id="alertsBar" class="alerts-bar"></div>
+        <p id="syncBanner" class="sync-banner" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg>
+          <span>App 內有修改過的行程。Google 表單不會自動同步，請記得到<a href="https://docs.google.com/spreadsheets/d/1j6TnHSLE1t6rN0r8GojCLrMjkckpJyK6XKhrQPbq2SU/edit" target="_blank" rel="noopener noreferrer">表單</a>手動修改。</span>
+        </p>
+        <p id="summaryText" class="summary">尚未匯入行程</p>
+
+        <textarea id="rawInput" class="visually-hidden" spellcheck="false" tabindex="-1" aria-hidden="true"></textarea>
+
+        <div class="schedule-layout">
+          <div class="schedule-main">
+            <div id="dayStrip" class="day-strip phone-only" role="group" aria-label="選擇日期"></div>
+            <div class="segmented phone-only list-order" role="group" aria-label="排列方式" id="phoneOrderSeg">
+              <button type="button" data-order="time" aria-pressed="true">時間順序</button>
+              <button type="button" data-order="route" aria-pressed="false">依路線（送達 → 取回）</button>
+            </div>
+            <div id="phoneList" class="phone-list phone-only"></div>
+
+            <div class="segmented desk-only list-order desk-order" role="group" aria-label="表格排列方式" id="deskOrderSeg">
+              <button type="button" data-order="region" aria-pressed="true">依區域</button>
+              <button type="button" data-order="time" aria-pressed="false">時間順序</button>
+              <button type="button" data-order="route" aria-pressed="false">依路線（送達 → 取回）</button>
+            </div>
+            <div class="card table-card desk-only">
+              <div class="table-wrap">
+                <table class="schedule-table">
+                  <thead>
+                    <tr>
+                      <th>日期</th><th>區域</th><th>起點</th><th>終點</th><th>儀器</th><th>運送</th>
+                      <th>動作</th><th>時間</th><th>備註</th><th>聯絡人</th><th>電話</th><th><span class="visually-hidden">刪除</span></th>
+                    </tr>
+                  </thead>
+                  <tbody id="scheduleBody">
+                    <tr class="empty-row"><td colspan="12">匯入正式資料後，這裡會顯示可編輯的行程。</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
-          <div class="import-row">
-            <button id="sheetImportBtn" type="button" class="primary-btn">從試算表匯入</button>
-          </div>
-          <p id="importStatus" class="import-status" aria-live="polite"></p>
-        </div>
-        <div class="pane-head tight">
-          <div>
-            <h2>行程編輯</h2>
-            <p id="summaryText">尚未匯入行程</p>
-          </div>
-          <div class="edit-tools">
-            <button id="shareEditBtn" type="button" class="primary-btn">分享排程</button>
-            <label class="schedule-filter" for="scheduleRegionFilter">
-              顯示範圍
-              <select id="scheduleRegionFilter">
-                <option value="all">全區</option>
-                <option value="north">北區</option>
-                <option value="south">中南區</option>
+
+          <aside class="line-aside" aria-labelledby="lineTitle">
+            <div class="aside-head">
+              <h2 id="lineTitle">LINE 訊息</h2>
+              <label class="visually-hidden" for="messageFormatSelect">訊息格式</label>
+              <select id="messageFormatSelect" class="pill-select">
+                <option value="traditional">傳統格式</option>
+                <option value="modern">新版格式</option>
               </select>
+            </div>
+            <article class="card message-card">
+              <div class="message-head"><strong>北區</strong><button class="copy-btn small-btn" type="button" data-target="northOutput">複製</button></div>
+              <textarea id="northOutput" readonly aria-label="北區 LINE 訊息"></textarea>
+            </article>
+            <article class="card message-card">
+              <div class="message-head"><strong>中南區</strong><button class="copy-btn small-btn" type="button" data-target="southOutput">複製</button></div>
+              <textarea id="southOutput" readonly aria-label="中南區 LINE 訊息"></textarea>
+            </article>
+          </aside>
+        </div>
+
+        <button id="shareFab" type="button" class="fab phone-only">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12v7h16v-7M12 3v12M7 8l5-5 5 5"/></svg>
+          分享排程
+        </button>
+      </section>
+
+      <!-- 儀器總覽 -->
+      <section id="boardPage" class="page-view">
+        <header class="page-head">
+          <div class="page-title">
+            <p class="kicker">儀器總覽・只能看，修改請到排程</p>
+            <h1 id="boardTitle" class="range-title">—</h1>
+          </div>
+          <div class="toolbar">
+            <label class="search-pill">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+              <input id="boardSearch" placeholder="找儀器或醫院" aria-label="找儀器或醫院">
             </label>
           </div>
-        </div>
-        <p id="shareStatus" class="share-status" aria-live="polite"></p>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>日期</th>
-                <th>區域</th>
-                <th>起點</th>
-                <th>終點</th>
-                <th>儀器</th>
-                <th>運送</th>
-                <th>動作</th>
-                <th>時間</th>
-                <th>備註</th>
-                <th>聯絡人</th>
-                <th>電話</th>
-                <th></th>
-              </tr>
-            </thead>
-            <tbody id="scheduleBody">
-              <tr class="empty-row"><td colspan="12">匯入正式資料後，這裡會顯示可編輯的行程。</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-    </section>
-
-    <section class="output-section">
-      <div class="output-toolbar">
-        <label for="messageFormatSelect">Line 訊息格式</label>
-        <select id="messageFormatSelect">
-          <option value="traditional">傳統格式</option>
-          <option value="modern">新版格式</option>
-        </select>
-      </div>
-      <div class="output-grid">
-        <article class="output-pane">
-          <div class="pane-head tight">
-            <div>
-              <h2>北區訊息</h2>
-              <p>可直接複製貼到 Line。</p>
+        </header>
+        <div class="board-layout">
+          <div class="card board-card">
+            <div class="table-wrap">
+              <table class="board-table">
+                <thead><tr id="boardHead"></tr></thead>
+                <tbody id="boardBody"></tbody>
+              </table>
             </div>
-            <button class="copy-btn" type="button" data-target="northOutput">複製</button>
-          </div>
-          <textarea id="northOutput" readonly></textarea>
-        </article>
-
-        <article class="output-pane">
-          <div class="pane-head tight">
-            <div>
-              <h2>中南區訊息</h2>
-              <p>可直接複製貼到 Line。</p>
+            <div class="legend">
+              <span><i class="sw sw-north"></i>北區醫院</span>
+              <span><i class="sw sw-south"></i>中南區醫院</span>
+              <span><i class="sw sw-stay"></i>留在醫院</span>
+              <span><i class="sw sw-review"></i>地點待確認</span>
+              <span>空白＝在辦公室或沒有行程</span>
             </div>
-            <button class="copy-btn" type="button" data-target="southOutput">複製</button>
           </div>
-          <textarea id="southOutput" readonly></textarea>
-        </article>
-      </div>
-    </section>
-    </section>
-
-    <section id="trackingPage" class="page-view">
-      <section class="tracking-pane">
-        <div class="pane-head">
-          <div>
-            <h1>物流設備路徑追蹤</h1>
-            <p>從已解析的行程中選擇單一儀器，查看它的調度走向。</p>
-          </div>
+          <aside class="board-aside">
+            <section class="card tracking-pane">
+              <div class="aside-head">
+                <label for="instrumentSelect"><h2>儀器路線</h2></label>
+                <select id="instrumentSelect" class="pill-select"><option value="">請先匯入行程</option></select>
+              </div>
+              <p id="trackingSummary" class="muted">點一台儀器看路線。</p>
+              <div id="routeCards" class="route-cards"></div>
+              <table class="tracking-table visually-hidden" aria-hidden="true">
+                <tbody id="trackingBody"></tbody>
+              </table>
+              <details class="route-text">
+                <summary>路線文字（可複製）</summary>
+              <textarea id="trackingText" class="tracking-text" readonly aria-label="路線文字"></textarea>
+              </details>
+            </section>
+            <section class="card">
+              <h2>每週借用統計</h2>
+              <div id="weeklyStatsBody" class="weekly-stats-body"><p class="statistics-empty">請先匯入行程。</p></div>
+            </section>
+          </aside>
         </div>
-        <section class="weekly-statistics" aria-labelledby="weeklyStatsTitle">
-          <div class="section-head">
-            <h2 id="weeklyStatsTitle">每週借用統計</h2>
-            <span>週一至週日</span>
-          </div>
-          <div id="weeklyStatsBody" class="weekly-stats-body">
-            <p class="statistics-empty">請先在第一頁產生行程。</p>
-          </div>
-        </section>
-        <div class="tracking-controls">
-          <label for="instrumentSelect">選擇儀器</label>
-          <select id="instrumentSelect">
-            <option value="">請先產生行程</option>
-          </select>
-        </div>
-        <div class="tracking-summary" id="trackingSummary">調度次數：0次｜借用次數：0次</div>
-        <div class="tracking-table-wrap">
-          <table class="tracking-table">
-            <thead>
-              <tr>
-                <th>日期</th>
-                <th>起點</th>
-                <th>終點</th>
-                <th>動作</th>
-                <th>時間</th>
-                <th>聯絡人</th>
-              </tr>
-            </thead>
-            <tbody id="trackingBody">
-              <tr class="empty-row"><td colspan="6">請先在第一頁貼上資料並產生行程。</td></tr>
-            </tbody>
-          </table>
-        </div>
-        <textarea id="trackingText" class="tracking-text" readonly></textarea>
       </section>
-    </section>
-    <section class="feedback-section" aria-labelledby="feedbackTitle">
-      <div>
-        <h2 id="feedbackTitle">使用者回饋</h2>
-        <p>你的意見會幫助我們決定下一步優先改善的功能。</p>
-      </div>
-      <a class="primary-btn feedback-link" href="https://forms.gle/mLF1Gf7X7jdR2Bv59" target="_blank" rel="noopener noreferrer">填寫使用者回饋</a>
-    </section>
-    <footer class="app-footer">Designed by Ron, with assistance from Billy, Anna. <span id="appVersion"></span></footer>
-  </main>
+
+      <!-- 說明 -->
+      <section id="helpPage" class="page-view">
+        <header class="page-head">
+          <div class="page-title">
+            <p class="kicker">說明</p>
+            <h1 class="range-title">使用說明</h1>
+          </div>
+        </header>
+        <div class="help-grid">
+          <section class="card">
+            <h2>第一次使用教學</h2>
+            <p class="muted">用 6 個步驟介紹主要按鈕。</p>
+            <button id="tourStartBtn" type="button" class="primary-btn">重看教學</button>
+          </section>
+          <section class="card">
+            <h2>顏色與標籤</h2>
+            <ul class="legend-list">
+              <li><span class="tag tag-north">北</span>北區行程（依起點判斷，起點不明看終點）</li>
+              <li><span class="tag tag-south">中南</span>中南區行程</li>
+              <li><span class="chip chip-warn">待確認</span>起點不在地點清單，請設定區域</li>
+              <li><span class="chip chip-merge">可併成一趟</span>同一天、同路線有兩趟以上；運送方式相同可按「直接合併」（合併後請回表單修改），不需要就按「不合併」</li>
+            </ul>
+          </section>
+          <section class="card places-card">
+            <div class="aside-head">
+              <h2>地點清單</h2>
+              <span class="muted" id="placesStatus"></span>
+            </div>
+            <p class="muted">新醫院或寄送點設定區域後，所有人匯入時都會自動分到北區或中南區。程式內建的醫院清單在最下面。</p>
+            <form id="placeForm" class="place-form">
+              <label>名稱<input id="placeName" maxlength="20" placeholder="例如：空總" required></label>
+              <label>區域<select id="placeRegion"><option value="north">北區</option><option value="south">中南區</option></select></label>
+              <label class="check"><input id="placeKind" type="checkbox">不是醫院（辦公室、寄送點）</label>
+              <button type="submit" class="primary-btn">新增／更新</button>
+            </form>
+            <div class="table-wrap">
+              <table class="places-table">
+                <thead><tr><th>名稱</th><th>區域</th><th>類型</th><th>更新時間</th><th><span class="visually-hidden">動作</span></th></tr></thead>
+                <tbody id="placesBody"><tr class="empty-row"><td colspan="5">還沒有自己新增的地點。</td></tr></tbody>
+              </table>
+            </div>
+            <details class="places-log">
+              <summary>修改紀錄</summary>
+              <ul id="placesLog"></ul>
+            </details>
+            <details class="places-builtin">
+              <summary>程式內建的醫院（只能看）</summary>
+              <p><strong>北區：</strong><span id="builtinNorth"></span></p>
+              <p><strong>中南區：</strong><span id="builtinSouth"></span></p>
+            </details>
+          </section>
+          <section class="card">
+            <h2>使用者回饋</h2>
+            <p class="muted">你的意見會幫助我們決定下一步優先改善的功能。</p>
+            <a class="primary-btn" href="https://forms.gle/mLF1Gf7X7jdR2Bv59" target="_blank" rel="noopener noreferrer">填寫使用者回饋</a>
+            <button id="logoutBtn" type="button" class="ghost-btn logout-btn">登出</button>
+          </section>
+        </div>
+        <footer class="app-footer">Designed by Ron, with assistance from Billy, Anna.</footer>
+      </section>
+    </main>
+  </div>
 
   <dialog id="releaseDialog" class="release-dialog" aria-labelledby="releaseTitle">
     <div class="release-head">
       <div>
-        <p class="release-kicker">VERSION UPDATE</p>
+        <p class="kicker">VERSION UPDATE</p>
         <h2 id="releaseTitle">版本更新</h2>
       </div>
       <button id="releaseCloseBtn" type="button" class="dialog-close-btn" aria-label="關閉">×</button>
     </div>
-    <div class="release-body">
-      <p id="releaseVersion" class="release-version"></p>
-      <ul id="releaseNotesList" class="release-notes-list"></ul>
-      <a class="primary-btn feedback-link release-feedback-link" href="https://forms.gle/mLF1Gf7X7jdR2Bv59" target="_blank" rel="noopener noreferrer">填寫使用者回饋</a>
-    </div>
+    <p id="releaseVersion" class="release-version"></p>
+    <ul id="releaseNotesList" class="release-notes-list"></ul>
     <div class="release-actions">
+      <a class="ghost-btn" href="https://forms.gle/mLF1Gf7X7jdR2Bv59" target="_blank" rel="noopener noreferrer">填寫使用者回饋</a>
       <button id="releaseConfirmBtn" type="button" class="primary-btn">我知道了</button>
     </div>
   </dialog>
 
+  <dialog id="syncDialog" class="release-dialog" aria-labelledby="syncTitle">
+    <div class="release-head">
+      <div>
+        <p class="kicker">請注意</p>
+        <h2 id="syncTitle">Google 表單不會自動同步</h2>
+      </div>
+    </div>
+    <p class="sync-text">你剛在 App 修改了行程。這個修改只存在 App 和分享連結裡，<strong>Google 表單不會跟著改</strong>。</p>
+    <p class="sync-text">請務必到 Google 表單手動修改同一筆，確保表單正確更新。下次從試算表匯入時，會以表單內容為準。</p>
+    <div class="release-actions">
+      <a class="ghost-btn" href="https://docs.google.com/spreadsheets/d/1j6TnHSLE1t6rN0r8GojCLrMjkckpJyK6XKhrQPbq2SU/edit" target="_blank" rel="noopener noreferrer">開啟表單</a>
+      <button id="syncConfirmBtn" type="button" class="primary-btn">我知道了</button>
+    </div>
+  </dialog>
+
+  <dialog id="mergeDialog" class="release-dialog" aria-labelledby="mergeTitle">
+    <div class="release-head">
+      <div>
+        <p class="kicker">可併成一趟</p>
+        <h2 id="mergeTitle">合併成一趟？</h2>
+      </div>
+    </div>
+    <p id="mergeRoute" class="merge-route"></p>
+    <ul id="mergeList" class="merge-list"></ul>
+    <label id="mergeTimeRow" class="merge-time" hidden>合併後的時間
+      <select id="mergeTime"></select>
+    </label>
+    <label id="mergeDeliveryRow" class="merge-time" hidden>合併後的運送方式
+      <select id="mergeDelivery">
+        <option value="cargo">物流貨運</option>
+        <option value="self">同仁自送</option>
+        <option value="company">公司物流自送</option>
+        <option value="ship">寄送</option>
+      </select>
+    </label>
+    <p id="mergeResult" class="merge-result"></p>
+    <p id="mergeTimeWarn" class="merge-warn" hidden>這幾筆<strong>時間不同</strong>，合併後只留一個時間。請確認已和聯絡人說好。</p>
+    <p class="sync-text">合併只改 App 和分享連結，<strong>Google 表單不會跟著改</strong>。合併後請務必回表單把這幾筆併成一筆，否則下次匯入又會分開。</p>
+    <div class="release-actions">
+      <a class="ghost-btn" href="https://docs.google.com/spreadsheets/d/1j6TnHSLE1t6rN0r8GojCLrMjkckpJyK6XKhrQPbq2SU/edit" target="_blank" rel="noopener noreferrer">開啟表單</a>
+      <button id="mergeCancelBtn" type="button" class="ghost-btn">取消</button>
+      <button id="mergeConfirmBtn" type="button" class="primary-btn">確定合併</button>
+    </div>
+  </dialog>
+
+  <div id="tourOverlay" class="tour-overlay" hidden></div>
+  <section id="tourCard" class="tour-card" hidden aria-live="polite">
+    <span id="tourStep" class="tour-step"></span>
+    <h2 id="tourTitle"></h2>
+    <p id="tourText"></p>
+    <div class="tour-actions">
+      <button id="tourSkipBtn" type="button" class="ghost-btn">跳過</button>
+      <button id="tourNextBtn" type="button" class="primary-btn">下一步</button>
+    </div>
+  </section>
+
   <template id="rowTemplate">
     <tr>
-      <td><input data-field="date"></td>
+      <td><input data-field="date" aria-label="日期"></td>
       <td>
-        <select data-field="region">
+        <select data-field="region" aria-label="區域">
           <option value="north">北區</option>
           <option value="south">中南區</option>
-          <option value="unknown">❗️ 待確認</option>
+          <option value="unknown">待確認</option>
         </select>
       </td>
-      <td><input data-field="from"></td>
-      <td><input data-field="to"></td>
-      <td><input data-field="instruments"></td>
+      <td><input data-field="from" aria-label="起點"></td>
+      <td><input data-field="to" aria-label="終點"></td>
+      <td><input data-field="instruments" aria-label="儀器"></td>
       <td>
-        <select data-field="delivery">
+        <select data-field="delivery" aria-label="運送">
           <option value="cargo">物流貨運</option>
           <option value="self">同仁自送</option>
           <option value="company">公司物流自送</option>
@@ -229,18 +358,18 @@
         </select>
       </td>
       <td>
-        <select data-field="action">
+        <select data-field="action" aria-label="動作">
           <option value="">空白</option>
           <option value="送達">送達</option>
           <option value="隔日送達">隔日送達</option>
           <option value="取回">取回</option>
         </select>
       </td>
-      <td><input data-field="time"></td>
-      <td><input data-field="note"></td>
-      <td><input data-field="contact"></td>
-      <td><input data-field="phone"></td>
-      <td><button type="button" class="icon-btn" data-remove title="刪除">×</button></td>
+      <td><input data-field="time" aria-label="時間"></td>
+      <td><input data-field="note" aria-label="備註"></td>
+      <td><input data-field="contact" aria-label="聯絡人"></td>
+      <td><input data-field="phone" aria-label="電話"></td>
+      <td><button type="button" class="icon-btn" data-remove aria-label="刪除這筆" title="刪除">×</button></td>
     </tr>
   </template>
 
