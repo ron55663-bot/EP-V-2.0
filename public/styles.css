@@ -356,6 +356,7 @@ body.logged-out .app-shell { visibility: hidden; }
   .board-aside { max-width: none; }
   .help-grid { grid-template-columns: 1fr; }
   .places-table th:nth-child(4), .places-table td:nth-child(4) { display: none; }
+  .contacts-table th:nth-child(4), .contacts-table td:nth-child(4) { display: table-cell; }
 }
 
 /* Laptop widths: keep every table column visible; LINE messages sit below the table, side by side. */
