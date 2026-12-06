@@ -92,6 +92,10 @@
 
         <div class="schedule-layout">
           <div class="schedule-main">
+            <div class="segmented phone-only list-order" role="group" aria-label="顯示範圍" id="phoneScopeSeg">
+              <button type="button" data-scope="day" aria-pressed="true">單日</button>
+              <button type="button" data-scope="all" aria-pressed="false">區間全部</button>
+            </div>
             <div id="dayStrip" class="day-strip phone-only" role="group" aria-label="選擇日期"></div>
             <div class="segmented phone-only list-order" role="group" aria-label="排列方式" id="phoneOrderSeg">
               <button type="button" data-order="time" aria-pressed="true">時間順序</button>

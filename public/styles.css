@@ -182,6 +182,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .day-btn.weekend .w { color: #a3acb8; }
 
 .phone-list { display: flex; flex-direction: column; }
+.phone-day-title { position: sticky; top: 0; z-index: 2; margin: 14px 0 0; padding: 8px 2px; background: var(--bg); font-size: 14px; font-weight: 700; color: var(--ink); border-bottom: 1px solid var(--line, #e3e7ec); }
 .phone-group-title { margin: 14px 0 4px; font-size: 12px; font-weight: 700; color: var(--muted); }
 .m-item { border-bottom: 1px solid var(--line-soft); }
 .m-row {

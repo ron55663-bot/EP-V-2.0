@@ -9,6 +9,7 @@ const SHARE_MESSAGE_PREFIX = "點我繼續編輯行程";
 const SHARE_FAILED_MESSAGE = "分享連結建立失敗，這次沒有分享出去。請稍後再按一次「分享排程」。";
 const PRODUCTION_HOSTNAME = "dazzling-croquembouche-edae63.netlify.app";
 const RELEASE_NOTES = [
+  "📅 手機版可以切換「單日」或「區間全部」，一次看完選取日期內的所有行程（依日期分段）。",
   "☎️ 行程沒有帶出聯絡人時，會自動用「醫院資訊表單」的窗口和電話補上（例如中國醫、岡山高醫、濱秀）。",
   "🔐 需要登入才能使用，同一台裝置會記住 30 天。",
   "🎨 全新介面：排程、儀器總覽、說明三個分頁；手機改成精簡清單，點一下展開編輯、直接撥號。",
@@ -121,6 +122,7 @@ let pinnedHintKeys = new Set();
 let dismissedHintKeys = new Set();
 let mergeAlertCursor = 0;
 const PHONE_ORDER_KEY = "ep-schedule-phone-order-v1";
+const PHONE_SCOPE_KEY = "ep-schedule-phone-scope-v1";
 const DESK_ORDER_KEY = "ep-schedule-desk-order-v1";
 let deskOrder = (() => {
   try {
@@ -135,6 +137,14 @@ let phoneOrder = (() => {
     return localStorage.getItem(PHONE_ORDER_KEY) === "route" ? "route" : "time";
   } catch {
     return "time";
+  }
+})();
+// 手機版：看單日（day）或選取區間的全部日期（all）。
+let phoneScope = (() => {
+  try {
+    return localStorage.getItem(PHONE_SCOPE_KEY) === "all" ? "all" : "day";
+  } catch {
+    return "day";
   }
 })();
 let expandedPhoneIndex = -1;
@@ -1014,10 +1024,11 @@ function renderPhoneList() {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "day-btn";
-    if (label === selectedPhoneDay) button.classList.add("active");
+    const active = phoneScope === "day" && label === selectedPhoneDay;
+    if (active) button.classList.add("active");
     if (hasSchedule.has(label)) button.classList.add("has");
     if (date.getDay() === 0 || date.getDay() === 6) button.classList.add("weekend");
-    button.setAttribute("aria-pressed", String(label === selectedPhoneDay));
+    button.setAttribute("aria-pressed", String(active));
     button.setAttribute("aria-label", `${label}（${weekdays[date.getDay()]}）${hasSchedule.has(label) ? "有行程" : "沒有行程"}`);
     const w = document.createElement("span");
     w.className = "w";
@@ -1031,6 +1042,7 @@ function renderPhoneList() {
     button.addEventListener("click", () => {
       selectedPhoneDay = label;
       phoneDayChosenByUser = true;
+      setPhoneScope("day");
       expandedPhoneIndex = -1;
       renderPhoneList();
     });
@@ -1042,22 +1054,47 @@ function renderPhoneList() {
     phoneList.innerHTML = '<p class="phone-empty">匯入正式資料後，這裡會顯示行程。</p>';
     return;
   }
-  // Phone list: one day, in time order (trips without a time go last), or chained by route.
-  const timeOrdered = visibleIndexes
-    .filter((index) => schedules[index].date === selectedPhoneDay)
-    .sort((a, b) => getTimeSortValue(schedules[a].time) - getTimeSortValue(schedules[b].time) || a - b);
-  const chained = phoneOrder === "route" ? chainByRoute(timeOrdered) : null;
-  const dayIndexes = chained ? chained.order : timeOrdered;
-  document.querySelectorAll("#phoneOrderSeg [data-order]").forEach((button) => {
+  function setPhoneScope(scope) {
+  phoneScope = scope === "all" ? "all" : "day";
+  try {
+    localStorage.setItem(PHONE_SCOPE_KEY, phoneScope);
+  } catch {
+    // Falls back to one day next visit.
+  }
+}
+
+document.querySelectorAll("#phoneScopeSeg [data-scope]").forEach((button) => {
+  button.addEventListener("click", () => {
+    setPhoneScope(button.dataset.scope);
+    expandedPhoneIndex = -1;
+    renderPhoneList();
+    if (phoneScope === "day") dayStrip.querySelector(".day-btn.active")?.scrollIntoView?.({ block: "nearest" });
+  });
+});
+
+document.querySelectorAll("#phoneOrderSeg [data-order]").forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.order === phoneOrder));
   });
+  document.querySelectorAll("#phoneScopeSeg [data-scope]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.scope === phoneScope));
+  });
+  // Phone list: each day in time order (trips without a time go last), or chained by route.
+  const orderDay = (label) => {
+    const timeOrdered = visibleIndexes
+      .filter((index) => schedules[index].date === label)
+      .sort((a, b) => getTimeSortValue(schedules[a].time) - getTimeSortValue(schedules[b].time) || a - b);
+    const result = phoneOrder === "route" ? chainByRoute(timeOrdered) : { order: timeOrdered, continues: new Set() };
+    result.order.forEach((index) => { if (result.continues.has(index)) continuing.add(index); });
+    return result.order;
+  };
+  const continuing = new Set();
   const undated = visibleIndexes.filter((index) => !labels.includes(schedules[index].date));
-  if (!dayIndexes.length) {
+  const emptyNote = (text) => {
     const empty = document.createElement("p");
     empty.className = "phone-empty";
-    empty.textContent = `${selectedPhoneDay || "這天"} 沒有行程。`;
+    empty.textContent = text;
     phoneList.appendChild(empty);
-  }
+  };
   const hints = buildConsolidationHints();
   const hintShown = new Set();
   const appendItems = (indexes) => indexes.forEach((index) => {
@@ -1067,10 +1104,27 @@ function renderPhoneList() {
       hintShown.add(hint);
     }
     const item = createPhoneItem(index);
-    if (chained?.continues.has(index)) item.classList.add("chained");
+    if (continuing.has(index)) item.classList.add("chained");
     phoneList.appendChild(item);
   });
-  appendItems(dayIndexes);
+  if (phoneScope === "all") {
+    let shown = 0;
+    days.forEach((date, i) => {
+      const dayIndexes = orderDay(labels[i]);
+      if (!dayIndexes.length) return;
+      const title = document.createElement("h3");
+      title.className = "phone-day-title";
+      title.textContent = `${labels[i]}（${weekdays[date.getDay()]}）· ${dayIndexes.length} 筆`;
+      phoneList.appendChild(title);
+      appendItems(dayIndexes);
+      shown += dayIndexes.length;
+    });
+    if (!shown) emptyNote("選取的日期區間沒有行程。");
+  } else {
+    const dayIndexes = orderDay(selectedPhoneDay);
+    if (!dayIndexes.length) emptyNote(`${selectedPhoneDay || "這天"} 沒有行程。`);
+    appendItems(dayIndexes);
+  }
   if (undated.length) {
     const title = document.createElement("p");
     title.className = "phone-group-title";
