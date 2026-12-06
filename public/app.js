@@ -1,4 +1,4 @@
-const APP_VERSION = "V3.1.1";
+const APP_VERSION = "V3.1.2";
 const APP_STORAGE_KEY = "line-schedule-tool-state-v1";
 const RELEASE_STORAGE_KEY = "line-schedule-tool-seen-release";
 const MOCK_COLLAB_STORAGE_KEY = "line-schedule-tool-mock-collaboration-v1";
@@ -9,6 +9,7 @@ const SHARE_MESSAGE_PREFIX = "點我繼續編輯行程";
 const SHARE_FAILED_MESSAGE = "分享連結建立失敗，這次沒有分享出去。請稍後再按一次「分享排程」。";
 const PRODUCTION_HOSTNAME = "dazzling-croquembouche-edae63.netlify.app";
 const RELEASE_NOTES = [
+  "👤 聯絡人是「業務」時，自己填上窗口名字和電話，會詢問要不要記住；記住後所有人匯入都會自動帶入。清空也會詢問要不要刪掉（說明頁可看到清單）。",
   "📅 手機版可以切換「單日」或「區間全部」，一次看完選取日期內的所有行程（依日期分段）。",
   "☎️ 行程沒有帶出聯絡人時，會自動用「醫院資訊表單」的窗口和電話補上（例如中國醫、岡山高醫、濱秀）。",
   "🔐 需要登入才能使用，同一台裝置會記住 30 天。",
@@ -54,11 +55,24 @@ function setHospitalContacts(list) {
   });
 }
 
-// 送達看終點、取回看起點（就是要交接的那間醫院）；辦公室或表上沒有的地點就不補。
+// 使用者在 App 記住的聯絡人（所有人共用，存在 /api/contacts），比醫院資訊表單優先。
+let savedContacts = new Map();
+let savedContactsLog = [];
+const declinedContactOffers = new Set();
+
+// 要交接的那間醫院：送達看終點、取回看起點；辦公室不算。
+function contactPlaceOf(item) {
+  const key = placeKey(item.action === "取回" ? item.from : item.to);
+  return key && !OFFICE_DESTINATIONS.has(key) ? key : "";
+}
+
 function lookupHospitalContact(route) {
-  const key = placeKey(route.action === "取回" ? route.from : route.to);
-  if (!key || OFFICE_DESTINATIONS.has(key)) return null;
-  return hospitalContacts.get(key) || null;
+  const key = contactPlaceOf(route);
+  if (!key) return null;
+  const saved = savedContacts.get(key);
+  if (saved) return { ...saved, source: "saved" };
+  const fromTable = hospitalContacts.get(key);
+  return fromTable ? { ...fromTable, source: "table" } : null;
 }
 
 let schedules = [];
@@ -238,6 +252,7 @@ function startAfterLogin() {
   if (networkStarted) return;
   networkStarted = true;
   loadPlaces();
+  loadSavedContacts();
   loadServerSharedStateFromUrl();
   runAutoImport();
   if (!showReleaseNotesOnce()) maybeStartTour();
@@ -457,12 +472,14 @@ function parseBlock(block, index) {
   if (route.missingOrigin) return null;
 
   const contact = parseContact(contactLine);
+  let contactSource = contactLine ? "sheet" : "none";
   if (!contactLine) {
     const found = lookupHospitalContact(route);
     if (found) {
       contact.name = found.name;
       contact.phone = found.phone;
       contact.entries = found.phone ? [{ name: found.name, phone: found.phone }] : [];
+      contactSource = found.source;
     }
   }
   const instruments = instrumentLine.replace(/^儀器_/, "").trim();
@@ -479,6 +496,7 @@ function parseBlock(block, index) {
     contact: contact.name || "業務",
     phone: contact.phone,
     contactEntries: contact.entries,
+    contactSource,
     instruments,
     region,
     delivery: route.shipping ? "ship" : classifyDelivery(instruments),
@@ -858,6 +876,9 @@ function bindScheduleFields(root, index, readOnly) {
     if (["date", "time", "action", "instruments", "contact", "phone", "region", "note"].includes(field.dataset.field)) {
       // Refresh hints, the phone list and the other view once the edit is finished (not on every keystroke).
       field.addEventListener("change", () => renderTable());
+    }
+    if (field.dataset.field === "contact" || field.dataset.field === "phone") {
+      field.addEventListener("change", () => offerContactMemory(index, field.dataset.field));
     }
     if (field.dataset.field === "delivery") {
       field.addEventListener("change", () => {
@@ -3089,6 +3110,168 @@ function formatTimeAction(item) {
   return `（${item.action}）`;
 }
 
+
+// ---------- 記住的聯絡人 (V3.1.2) ----------
+
+function sourceOf(schedule) {
+  if (schedule.contactSource) return schedule.contactSource;
+  return !schedule.contact || schedule.contact === "業務" ? "none" : "sheet";
+}
+
+async function loadSavedContacts() {
+  try {
+    const response = await apiFetch("/api/contacts");
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "聯絡人清單讀取失敗");
+    applySavedContactsData(data);
+  } catch (error) {
+    setContactsStatus(error.status === 401 ? "" : (error.message || "聯絡人清單讀取失敗"), true);
+  }
+}
+
+// 套用到目前的行程：沒有聯絡人（業務）的補上；原本就是記住的那筆跟著更新或拿掉。
+function applySavedContactsData(data) {
+  savedContacts = new Map();
+  (Array.isArray(data.contacts) ? data.contacts : []).forEach((item) => {
+    if (item?.place && item.name) savedContacts.set(item.place, { name: item.name, phone: item.phone || "" });
+  });
+  savedContactsLog = Array.isArray(data.log) ? data.log : [];
+  let changed = false;
+  schedules.forEach((schedule) => {
+    const source = sourceOf(schedule);
+    if (source !== "none" && source !== "saved") return;
+    const place = contactPlaceOf(schedule);
+    const saved = place ? savedContacts.get(place) : null;
+    if (saved) {
+      if (schedule.contact !== saved.name || schedule.phone !== saved.phone || source !== "saved") {
+        schedule.contact = saved.name;
+        schedule.phone = saved.phone;
+        schedule.contactEntries = saved.phone ? [{ name: saved.name, phone: saved.phone }] : [];
+        schedule.contactSource = "saved";
+        changed = true;
+      }
+    } else if (source === "saved") {
+      const fromTable = place ? hospitalContacts.get(place) : null;
+      schedule.contact = fromTable ? fromTable.name : "業務";
+      schedule.phone = fromTable ? fromTable.phone : "";
+      schedule.contactEntries = fromTable?.phone ? [{ name: fromTable.name, phone: fromTable.phone }] : [];
+      schedule.contactSource = fromTable ? "table" : "none";
+      changed = true;
+    }
+  });
+  if (changed) {
+    saveAppState();
+    renderTable();
+    renderOutputs();
+  }
+  renderSavedContacts();
+}
+
+async function saveContactChange(change) {
+  setContactsStatus("儲存中…");
+  try {
+    const response = await apiFetch("/api/contacts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(change)
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "儲存失敗，請稍後再試。");
+    applySavedContactsData(data);
+    setContactsStatus("已儲存，所有人下次匯入都會自動帶入。");
+    return true;
+  } catch (error) {
+    setContactsStatus(error.message || "儲存失敗，請稍後再試。", true);
+    setImportStatus(error.message || "聯絡人儲存失敗，請稍後再試。", true);
+    return false;
+  }
+}
+
+function setContactsStatus(message, isError = false) {
+  const status = document.getElementById("contactsStatus");
+  if (!status) return;
+  status.textContent = message;
+  status.style.color = isError ? "var(--danger)" : "";
+}
+
+// 使用者改了聯絡人或電話：原本是「業務」（或記住的聯絡人）的行程，詢問要不要記下來／更新／刪掉。
+function offerContactMemory(index, changedField) {
+  const schedule = schedules[index];
+  if (!schedule || isSharedReadOnly()) return;
+  const source = sourceOf(schedule);
+  if (source !== "none" && source !== "saved") return;
+  const place = contactPlaceOf(schedule);
+  if (!place) return;
+  const saved = savedContacts.get(place);
+  const name = normalizeText(schedule.contact || "").trim();
+  const phone = String(schedule.phone || "").replace(/[^\d]/g, "");
+
+  if (!name || name === "業務") {
+    if (saved && source === "saved" &&
+        window.confirm(`「${place}」記住的聯絡人是 ${saved.name}${saved.phone ? ` ${saved.phone}` : ""}。\n要刪掉嗎？刪掉後以後匯入不再自動帶入（所有人共用）。`)) {
+      saveContactChange({ action: "delete", place });
+    }
+    return;
+  }
+  // 先改名字、電話還沒填（或還是原本那個人的電話）時先不問，等電話填好再問。
+  if (changedField === "contact" && (!phone || (saved && phone === saved.phone && name !== saved.name))) return;
+  if (saved && saved.name === name && saved.phone === phone) return;
+  const offerKey = `${place}|${name}|${phone}`;
+  if (declinedContactOffers.has(offerKey)) return;
+  const who = `${name}${phone ? ` ${phone}` : ""}`;
+  const question = saved
+    ? `「${place}」記住的聯絡人是 ${saved.name}${saved.phone ? ` ${saved.phone}` : ""}。\n要改成 ${who} 嗎？以後所有人匯入時會自動帶入。`
+    : `要記住「${place}」的聯絡人是 ${who} 嗎？\n以後所有人匯入時，這間醫院沒有帶出聯絡人的行程都會自動帶入。`;
+  if (window.confirm(question)) {
+    schedule.contactSource = "saved";
+    saveContactChange({ action: "upsert", place, name, phone });
+  } else {
+    declinedContactOffers.add(offerKey);
+  }
+}
+
+function renderSavedContacts() {
+  const body = document.getElementById("contactsBody");
+  if (!body) return;
+  body.innerHTML = "";
+  if (!savedContacts.size) {
+    body.innerHTML = '<tr class="empty-row"><td colspan="4">還沒有記住的聯絡人。在行程裡把「業務」改成窗口名字和電話，就會詢問要不要記住。</td></tr>';
+  }
+  savedContacts.forEach((item, place) => {
+    const row = document.createElement("tr");
+    const placeCell = document.createElement("td");
+    placeCell.textContent = place;
+    const nameCell = document.createElement("td");
+    nameCell.textContent = item.name;
+    const phoneCell = document.createElement("td");
+    phoneCell.textContent = item.phone || "—";
+    const actions = document.createElement("td");
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "icon-btn";
+    remove.textContent = "×";
+    remove.setAttribute("aria-label", `刪除 ${place} 的聯絡人`);
+    remove.addEventListener("click", () => {
+      if (window.confirm(`刪掉「${place}」記住的聯絡人 ${item.name}？以後匯入不再自動帶入（所有人共用）。`)) {
+        saveContactChange({ action: "delete", place });
+      }
+    });
+    actions.appendChild(remove);
+    row.append(placeCell, nameCell, phoneCell, actions);
+    body.appendChild(row);
+  });
+  const log = document.getElementById("contactsLog");
+  if (!log) return;
+  log.innerHTML = "";
+  savedContactsLog.slice(0, 30).forEach((entry) => {
+    const li = document.createElement("li");
+    const verb = entry.action === "add" ? "記住" : entry.action === "delete" ? "刪掉" : "改成";
+    const who = `${entry.name}${entry.phone ? ` ${entry.phone}` : ""}`;
+    li.textContent = `${formatDisplayDateTime(entry.at)}　${verb}「${entry.place}」的聯絡人 ${who}` +
+      (entry.from ? `（原本 ${entry.from.name}）` : "");
+    log.appendChild(li);
+  });
+}
 
 // ---------- 地點清單 (V3.1.0) ----------
 

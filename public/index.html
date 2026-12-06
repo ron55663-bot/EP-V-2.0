@@ -230,6 +230,23 @@
           </section>
           <section class="card places-card">
             <div class="aside-head">
+              <h2>記住的聯絡人</h2>
+              <span class="muted" id="contactsStatus"></span>
+            </div>
+            <p class="muted">行程沒有帶出聯絡人（顯示「業務」）時，在行程裡填上窗口名字和電話，會詢問要不要記住；記住後所有人匯入都會自動帶入。把聯絡人清空也會詢問要不要刪掉。</p>
+            <div class="table-wrap">
+              <table class="places-table contacts-table">
+                <thead><tr><th>醫院</th><th>聯絡人</th><th>電話</th><th><span class="visually-hidden">動作</span></th></tr></thead>
+                <tbody id="contactsBody"><tr class="empty-row"><td colspan="4">還沒有記住的聯絡人。</td></tr></tbody>
+              </table>
+            </div>
+            <details class="places-log">
+              <summary>修改紀錄</summary>
+              <ul id="contactsLog"></ul>
+            </details>
+          </section>
+          <section class="card places-card">
+            <div class="aside-head">
               <h2>地點清單</h2>
               <span class="muted" id="placesStatus"></span>
             </div>

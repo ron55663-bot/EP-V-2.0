@@ -54,3 +54,8 @@
 「合併結果」沒有帶出聯絡人時，匯入會讀「醫院資訊表單」（欄位：醫院、窗口人員、人員電話）補上窗口。
 以排程總表的醫院資訊表單為主（最完整），月份輸出檔裡的舊名單只補總表沒有的地點。總表 ID 預設寫在程式裡，換了總表可在 Netlify 環境變數設定 `HOSPITAL_SHEET_ID`。
 服務帳戶要能讀到這張表（目前總表是「知道連結的人可檢視」）。
+
+## 記住的聯絡人（V3.1.2）
+
+`/api/contacts`（netlify/functions/contacts.mjs）存在 Netlify Blobs（store `schedule-places`，key `contacts-v1`），需要登入。
+匯入時沒有聯絡人的行程，先用這裡記住的窗口，再用醫院資訊表單。
