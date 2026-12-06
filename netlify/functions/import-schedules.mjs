@@ -39,8 +39,10 @@ export async function handler(event, context) {
     }
 
     records.sort((a, b) => a.isoDate.localeCompare(b.isoDate));
+    const contacts = await loadHospitalContacts(accessToken, resolution.selections, warnings);
     return jsonResponse(200, {
       records,
+      contacts,
       warnings,
       files: resolution.selections.map((item) => item.file.name)
     });
@@ -57,6 +59,50 @@ export async function handler(event, context) {
       error: userMessage
     });
   }
+}
+
+// 醫院窗口（醫院資訊表單）：輸出檔的「合併結果」有些醫院沒帶出聯絡人，App 用這張表補上。
+// 排程總表（HOSPITAL_SHEET_ID，預設為現在的總表）的表最完整，優先；月份輸出檔裡舊的那份只補總表沒有的地點。
+// 讀不到不影響匯入。
+const DEFAULT_HOSPITAL_SHEET_ID = "1j6TnHSLE1t6rN0r8GojCLrMjkckpJyK6XKhrQPbq2SU";
+
+async function loadHospitalContacts(accessToken, selections, warnings) {
+  const sources = [process.env.HOSPITAL_SHEET_ID || DEFAULT_HOSPITAL_SHEET_ID, ...selections.map((item) => item.file.id)];
+  const merged = new Map();
+  let masterRead = false;
+  for (const [index, spreadsheetId] of [...new Set(sources)].entries()) {
+    try {
+      const titles = await getSheetTitles(accessToken, spreadsheetId);
+      const title = titles.find((item) => /醫院資訊/.test(item));
+      if (!title) continue;
+      const contacts = extractHospitalContacts(await getSheetRows(accessToken, spreadsheetId, title));
+      if (index === 0 && contacts.length) masterRead = true;
+      contacts.forEach((item) => {
+        if (!merged.has(item.place)) merged.set(item.place, item);
+      });
+    } catch (error) {
+      console.warn("Hospital contact sheet unavailable:", error?.message || error);
+    }
+  }
+  if (!masterRead) warnings.push("讀不到排程總表的醫院資訊表單，聯絡人只用輸出檔裡的舊名單補");
+  return [...merged.values()];
+}
+
+function extractHospitalContacts(rows) {
+  const headerIndex = rows.findIndex((row) => row.some((cell) => String(cell ?? "").trim() === "醫院"));
+  if (headerIndex < 0) return [];
+  const header = rows[headerIndex].map((cell) => String(cell ?? "").trim());
+  const placeCol = header.indexOf("醫院");
+  const nameCol = header.findIndex((cell) => /窗口/.test(cell));
+  const phoneCol = header.findIndex((cell) => /電話/.test(cell));
+  if (nameCol < 0) return [];
+  return rows.slice(headerIndex + 1)
+    .map((row) => ({
+      place: String(row[placeCol] ?? "").trim(),
+      name: String(row[nameCol] ?? "").trim(),
+      phone: phoneCol < 0 ? "" : String(row[phoneCol] ?? "").replace(/[^\d]/g, "").replace(/^9(\d{8})$/, "09$1")
+    }))
+    .filter((item) => item.place && item.name);
 }
 
 function parseRequestedRange(parameters) {
@@ -424,6 +470,7 @@ function jsonResponse(statusCode, body) {
 }
 
 export const testHelpers = {
+  extractHospitalContacts,
   extractMergedResults,
   findDateColumn,
   getMonthKeys,

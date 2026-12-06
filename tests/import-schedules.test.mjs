@@ -72,3 +72,19 @@ test("date range limited to 10 days", () => {
   assert.ok(parseRequestedRange({ start: "2026-12-01", end: "2026-12-10" }));
   assert.equal(parseRequestedRange({ start: "2026-12-01", end: "2026-12-11" }), null);
 });
+
+test("extractHospitalContacts reads 醫院 / 窗口人員 / 人員電話 and keeps rows without the formula column", () => {
+  const rows = [
+    ["醫院", "區域", "窗口人員", "人員電話", "聯絡人(內涵公式)"],
+    ["中國醫", "中區", "Daniel", "0958-169-200", "聯絡人_Daniel_0958-169-200"],
+    ["濱秀", "中區", "Molly", "0903-937-519"],
+    ["岡山高醫", "高屏區", "Hunter", 961162821],
+    ["", "中區", "nobody", "0900"],
+    ["新醫院", "中區", "", ""]
+  ];
+  assert.deepEqual(testHelpers.extractHospitalContacts(rows), [
+    { place: "中國醫", name: "Daniel", phone: "0958169200" },
+    { place: "濱秀", name: "Molly", phone: "0903937519" },
+    { place: "岡山高醫", name: "Hunter", phone: "0961162821" }
+  ]);
+});
