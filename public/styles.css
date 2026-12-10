@@ -187,7 +187,7 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .m-item { border-bottom: 1px solid var(--line-soft); }
 .m-row {
   width: 100%; min-height: 56px; border: 0; background: transparent; padding: 10px 0; cursor: pointer; text-align: left;
-  display: grid; grid-template-columns: 40px minmax(0, 1fr) auto 16px; align-items: center; gap: 10px;
+  display: grid; grid-template-columns: 40px minmax(0, 1fr); align-items: center; gap: 10px; color: inherit; font: inherit;
 }
 .m-row .tag { align-self: start; margin-top: 2px; font-size: 11px; padding: 2px 0; }
 .m-row .body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
@@ -196,10 +196,12 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .m-row .route { font-size: 14px; color: var(--ink); }
 .m-row .code { font-family: "Manrope", "Noto Sans TC", sans-serif; font-size: 12px; font-weight: 500; color: #4a5566; line-height: 1.5; word-break: break-word; }
 .m-row .review { color: var(--warn); font-weight: 700; }
-.m-row svg { color: #97a1ae; width: 14px; height: 14px; }
-.m-row .who { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; max-width: 120px; text-align: right; }
-.m-row .who-name { font-size: 13px; font-weight: 700; color: var(--ink); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.m-row .who-phone { font-family: "Manrope", "Noto Sans TC", sans-serif; font-size: 12px; color: #4a5566; white-space: nowrap; }
+.m-head { display: grid; grid-template-columns: minmax(0, 1fr) auto 28px; align-items: center; gap: 8px; }
+.m-chev { width: 28px; min-height: 44px; border: 0; background: transparent; padding: 0; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.m-chev svg { color: #97a1ae; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
+.m-head .who { display: flex; flex-direction: column; align-items: flex-end; gap: 0; max-width: 128px; text-align: right; }
+.m-head .who-name { font-size: 13px; font-weight: 700; color: var(--ink); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.m-head .who-phone { display: inline-flex; align-items: center; min-height: 32px; padding: 0 0 0 8px; font-family: "Manrope", "Noto Sans TC", sans-serif; font-size: 13px; font-weight: 600; color: var(--brand); text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
 .tag { display: inline-block; font-size: 11px; font-weight: 700; color: #fff; border-radius: 6px; padding: 2px 6px; text-align: center; }
 .tag-north { background: var(--north); }
 .tag-south { background: var(--south); }

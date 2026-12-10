@@ -9,7 +9,7 @@ const SHARE_MESSAGE_PREFIX = "點我繼續編輯行程";
 const SHARE_FAILED_MESSAGE = "分享連結建立失敗，這次沒有分享出去。請稍後再按一次「分享排程」。";
 const PRODUCTION_HOSTNAME = "dazzling-croquembouche-edae63.netlify.app";
 const RELEASE_NOTES = [
-  "📱 手機版行程列表右側直接顯示聯絡人和電話，不用點開。",
+  "📱 手機版行程列表右側直接顯示聯絡人和電話，點電話就能直接撥打。",
   "👤 聯絡人是「業務」時，自己填上窗口名字和電話，會詢問要不要記住；記住後所有人匯入都會自動帶入。清空也會詢問要不要刪掉（說明頁可看到清單）。",
   "📅 手機版可以切換「單日」或「區間全部」，一次看完選取日期內的所有行程（依日期分段）。",
   "☎️ 行程沒有帶出聯絡人時，會自動用「醫院資訊表單」的窗口和電話補上（例如中國醫、岡山高醫、濱秀）。",
@@ -1198,7 +1198,11 @@ function createPhoneItem(index) {
   code.className = "code";
   code.textContent = schedule.instruments || "儀器未填";
   body.append(top, code);
-  // 右側：聯絡人和電話（沒有聯絡人時顯示「業務」）。
+  row.append(tag, body);
+  // 右側：聯絡人和電話（沒有聯絡人時顯示「業務」）；電話點了直接撥打。
+  // 電話是連結，不能放在按鈕裡，所以按鈕、聯絡人、展開箭頭並排放在 m-head。
+  const head = document.createElement("div");
+  head.className = "m-head";
   const who = document.createElement("span");
   who.className = "who";
   const whoName = document.createElement("span");
@@ -1206,21 +1210,31 @@ function createPhoneItem(index) {
   whoName.textContent = schedule.contact || "業務";
   who.appendChild(whoName);
   const firstPhone = splitPhoneNumbers(schedule.phone || "")[0] || "";
-  if (firstPhone) {
-    const whoPhone = document.createElement("span");
-    whoPhone.className = "who-phone";
-    whoPhone.textContent = formatPhoneDisplay(firstPhone);
-    who.appendChild(whoPhone);
+  const dialDigits = firstPhone.replace(/[^\d+]/g, "");
+  if (dialDigits) {
+    const call = document.createElement("a");
+    call.className = "who-phone";
+    call.href = `tel:${dialDigits}`;
+    call.textContent = formatPhoneDisplay(firstPhone);
+    call.setAttribute("aria-label", `打電話給 ${schedule.contact || "業務"} ${formatPhoneDisplay(firstPhone)}`);
+    who.appendChild(call);
   }
-  row.append(tag, body, who);
-  row.insertAdjacentHTML("beforeend", expanded
-    ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>'
-    : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>');
-  row.addEventListener("click", () => {
+  const toggle = () => {
     expandedPhoneIndex = expanded ? -1 : index;
     renderPhoneList();
-  });
-  item.appendChild(row);
+  };
+  const chevron = document.createElement("button");
+  chevron.type = "button";
+  chevron.className = "m-chev";
+  chevron.setAttribute("aria-expanded", String(expanded));
+  chevron.setAttribute("aria-label", expanded ? "收合" : "展開編輯");
+  chevron.innerHTML = expanded
+    ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>'
+    : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+  chevron.addEventListener("click", toggle);
+  row.addEventListener("click", toggle);
+  head.append(row, who, chevron);
+  item.appendChild(head);
   if (!expanded) return item;
 
   const card = document.createElement("div");
