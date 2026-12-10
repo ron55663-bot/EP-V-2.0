@@ -1,4 +1,4 @@
-const APP_VERSION = "V3.1.2";
+const APP_VERSION = "V3.1.3";
 const APP_STORAGE_KEY = "line-schedule-tool-state-v1";
 const RELEASE_STORAGE_KEY = "line-schedule-tool-seen-release";
 const MOCK_COLLAB_STORAGE_KEY = "line-schedule-tool-mock-collaboration-v1";
@@ -9,6 +9,7 @@ const SHARE_MESSAGE_PREFIX = "點我繼續編輯行程";
 const SHARE_FAILED_MESSAGE = "分享連結建立失敗，這次沒有分享出去。請稍後再按一次「分享排程」。";
 const PRODUCTION_HOSTNAME = "dazzling-croquembouche-edae63.netlify.app";
 const RELEASE_NOTES = [
+  "📱 手機版行程列表右側直接顯示聯絡人和電話，不用點開。",
   "👤 聯絡人是「業務」時，自己填上窗口名字和電話，會詢問要不要記住；記住後所有人匯入都會自動帶入。清空也會詢問要不要刪掉（說明頁可看到清單）。",
   "📅 手機版可以切換「單日」或「區間全部」，一次看完選取日期內的所有行程（依日期分段）。",
   "☎️ 行程沒有帶出聯絡人時，會自動用「醫院資訊表單」的窗口和電話補上（例如中國醫、岡山高醫、濱秀）。",
@@ -1155,6 +1156,11 @@ document.querySelectorAll("#phoneOrderSeg [data-order]").forEach((button) => {
   }
 }
 
+function formatPhoneDisplay(value) {
+  const digits = String(value || "").replace(/[^\d]/g, "");
+  return /^09\d{8}$/.test(digits) ? `${digits.slice(0, 4)}-${digits.slice(4, 7)}-${digits.slice(7)}` : String(value || "").trim();
+}
+
 function createPhoneItem(index) {
   const schedule = schedules[index];
   const readOnly = isSharedReadOnly();
@@ -1192,7 +1198,21 @@ function createPhoneItem(index) {
   code.className = "code";
   code.textContent = schedule.instruments || "儀器未填";
   body.append(top, code);
-  row.append(tag, body);
+  // 右側：聯絡人和電話（沒有聯絡人時顯示「業務」）。
+  const who = document.createElement("span");
+  who.className = "who";
+  const whoName = document.createElement("span");
+  whoName.className = "who-name";
+  whoName.textContent = schedule.contact || "業務";
+  who.appendChild(whoName);
+  const firstPhone = splitPhoneNumbers(schedule.phone || "")[0] || "";
+  if (firstPhone) {
+    const whoPhone = document.createElement("span");
+    whoPhone.className = "who-phone";
+    whoPhone.textContent = formatPhoneDisplay(firstPhone);
+    who.appendChild(whoPhone);
+  }
+  row.append(tag, body, who);
   row.insertAdjacentHTML("beforeend", expanded
     ? '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg>'
     : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>');
