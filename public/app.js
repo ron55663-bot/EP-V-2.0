@@ -1,4 +1,4 @@
-const APP_VERSION = "V3.1.3";
+const APP_VERSION = "V3.1.4";
 const APP_STORAGE_KEY = "line-schedule-tool-state-v1";
 const RELEASE_STORAGE_KEY = "line-schedule-tool-seen-release";
 const MOCK_COLLAB_STORAGE_KEY = "line-schedule-tool-mock-collaboration-v1";
@@ -9,6 +9,7 @@ const SHARE_MESSAGE_PREFIX = "點我繼續編輯行程";
 const SHARE_FAILED_MESSAGE = "分享連結建立失敗，這次沒有分享出去。請稍後再按一次「分享排程」。";
 const PRODUCTION_HOSTNAME = "dazzling-croquembouche-edae63.netlify.app";
 const RELEASE_NOTES = [
+  "🚚 EX5（以及所有 EX 開頭的大機器）會自動判斷為物流貨運。",
   "📱 手機版行程列表右側直接顯示聯絡人和電話，點電話就能直接撥打。",
   "👤 聯絡人是「業務」時，自己填上窗口名字和電話，會詢問要不要記住；記住後所有人匯入都會自動帶入。清空也會詢問要不要刪掉（說明頁可看到清單）。",
   "📅 手機版可以切換「單日」或「區間全部」，一次看完選取日期內的所有行程（依日期分段）。",
@@ -33,8 +34,9 @@ const SOUTH_PLACES = [
   "中慈", "埔榮", "部南投", "部苗", "部苗栗", "奇美", "光田", "高雄全統", "嘉義全統", "802", "802醫院"
 ];
 
+// 大機器：要用物流貨運。EX 開頭的（EX1、EX2…EX5，以後新增的也算）一律是大機器。
 const CARGO_CODES = [
-  "EX1", "EX2", "EX3", "EX4", "E1", "E2", "E3", "E4",
+  "EX1", "EX2", "EX3", "EX4", "EX5", "E1", "E2", "E3", "E4",
   "ICE-H", "ICE-H2", "ICE-H-2", "ICE-H-3", "WMC-1", "WMC-2"
 ];
 
@@ -728,6 +730,7 @@ function scheduleNeedsReview(schedule) {
 
 function classifyDelivery(instruments) {
   const normalized = normalizeText(instruments).toUpperCase();
+  if (/(^|[^A-Z])EX\d+/.test(normalized)) return "cargo";
   return CARGO_CODES.some((code) => normalized.includes(code.toUpperCase())) ? "cargo" : "self";
 }
 
