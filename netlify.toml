@@ -32,3 +32,8 @@
   from = "/api/contacts"
   to = "/.netlify/functions/contacts"
   status = 200
+
+[[redirects]]
+  from = "/api/usage"
+  to = "/.netlify/functions/usage"
+  status = 200
