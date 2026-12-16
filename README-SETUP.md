@@ -59,3 +59,7 @@
 
 `/api/contacts`（netlify/functions/contacts.mjs）存在 Netlify Blobs（store `schedule-places`，key `contacts-v1`），需要登入。
 匯入時沒有聯絡人的行程，先用這裡記住的窗口，再用醫院資訊表單。
+
+## 匿名使用統計（V3.1.5）
+
+`/api/usage`（netlify/functions/usage.mjs）每次打開 App、手動匯入時記一筆：台北時間的日期、手機（寬度 ≤ 760px）或電腦、打開或匯入。不記名字、帳號、IP 或行程內容，保留 120 天，存在 Netlify Blobs（store `schedule-places`，key `usage-v1`）。測試版網址（deploy-preview-*）不記。說明頁顯示今天、最近 7 天、最近 30 天的統計。

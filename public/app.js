@@ -1,4 +1,4 @@
-const APP_VERSION = "V3.1.4";
+const APP_VERSION = "V3.1.5";
 const APP_STORAGE_KEY = "line-schedule-tool-state-v1";
 const RELEASE_STORAGE_KEY = "line-schedule-tool-seen-release";
 const MOCK_COLLAB_STORAGE_KEY = "line-schedule-tool-mock-collaboration-v1";
@@ -9,6 +9,7 @@ const SHARE_MESSAGE_PREFIX = "點我繼續編輯行程";
 const SHARE_FAILED_MESSAGE = "分享連結建立失敗，這次沒有分享出去。請稍後再按一次「分享排程」。";
 const PRODUCTION_HOSTNAME = "dazzling-croquembouche-edae63.netlify.app";
 const RELEASE_NOTES = [
+  "📊 說明頁新增匿名使用統計：只算打開和匯入的次數、手機或電腦，不記名字或行程內容。",
   "🚚 EX5（以及所有 EX 開頭的大機器）會自動判斷為物流貨運。",
   "📱 手機版行程列表右側直接顯示聯絡人和電話，點電話就能直接撥打。",
   "👤 聯絡人是「業務」時，自己填上窗口名字和電話，會詢問要不要記住；記住後所有人匯入都會自動帶入。清空也會詢問要不要刪掉（說明頁可看到清單）。",
@@ -256,6 +257,7 @@ function startAfterLogin() {
   networkStarted = true;
   loadPlaces();
   loadSavedContacts();
+  trackUsage("open");
   loadServerSharedStateFromUrl();
   runAutoImport();
   if (!showReleaseNotesOnce()) maybeStartTour();
@@ -328,6 +330,7 @@ function showPage(pageId) {
   });
   document.querySelectorAll(".page-view").forEach((page) => page.classList.toggle("active", page.id === pageId));
   window.scrollTo?.(0, 0);
+  if (pageId === "helpPage") loadUsageStats();
 }
 
 document.querySelectorAll(".tab-btn").forEach((button) => {
@@ -1847,6 +1850,7 @@ async function importFromGoogleSheet(options = {}) {
       `已匯入 ${schedules.length} 筆，範圍 ${formatSelectedRangeLabel()}${warningText}`,
       importWarnings.length > 0
     );
+    if (!options.auto) trackUsage("import");
   } catch (error) {
     setImportStatus(error.message || "匯入失敗，請稍後再試。", true);
   } finally {
@@ -3147,6 +3151,85 @@ function formatTimeAction(item) {
   return `（${item.action}）`;
 }
 
+
+// ---------- 匿名使用統計 (V3.1.5) ----------
+// 只記「哪一天、手機或電腦、打開或匯入」，不記名字、帳號或行程內容。測試版（deploy-preview）不記。
+
+function usageDevice() {
+  return window.matchMedia?.("(max-width: 760px)").matches ? "phone" : "desktop";
+}
+
+function trackUsage(eventName) {
+  if (location.protocol === "file:" || isLocalHost || /^deploy-preview-/.test(location.hostname)) return;
+  apiFetch("/api/usage", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ event: eventName, device: usageDevice() })
+  }).catch(() => {});
+}
+
+async function loadUsageStats() {
+  const box = document.getElementById("usageStats");
+  if (!box) return;
+  try {
+    const response = await apiFetch("/api/usage");
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || "讀取失敗");
+    renderUsageStats(data.days || {});
+  } catch (error) {
+    if (error.status !== 401) box.textContent = "使用統計暫時讀不到。";
+  }
+}
+
+function summarizeUsage(days, fromDay) {
+  const total = { phone: { open: 0, import: 0 }, desktop: { open: 0, import: 0 }, activeDays: 0 };
+  Object.entries(days).forEach(([day, entry]) => {
+    if (day < fromDay) return;
+    let used = false;
+    ["phone", "desktop"].forEach((device) => ["open", "import"].forEach((kind) => {
+      const value = Number(entry?.[device]?.[kind]) || 0;
+      total[device][kind] += value;
+      if (value) used = true;
+    }));
+    if (used) total.activeDays += 1;
+  });
+  return total;
+}
+
+function renderUsageStats(days) {
+  const box = document.getElementById("usageStats");
+  if (!box) return;
+  const daysAgo = (n) => {
+    const date = new Date(Date.now() + 8 * 3600 * 1000 - n * 86400000);
+    return date.toISOString().slice(0, 10);
+  };
+  const pct = (part, whole) => (whole ? `${Math.round((part / whole) * 100)}%` : "—");
+  box.innerHTML = "";
+  const table = document.createElement("table");
+  table.className = "places-table usage-table";
+  table.innerHTML = "<thead><tr><th>期間</th><th>打開次數</th><th>手機／電腦</th><th>手動匯入</th></tr></thead>";
+  const body = document.createElement("tbody");
+  [["今天", 0], ["最近 7 天", 6], ["最近 30 天", 29]].forEach(([label, back]) => {
+    const t = summarizeUsage(days, daysAgo(back));
+    const opens = t.phone.open + t.desktop.open;
+    const imports = t.phone.import + t.desktop.import;
+    const row = document.createElement("tr");
+    [label, String(opens), `${pct(t.phone.open, opens)}／${pct(t.desktop.open, opens)}`,
+      `${imports}（手機 ${t.phone.import}、電腦 ${t.desktop.import}）`].forEach((text) => {
+      const cell = document.createElement("td");
+      cell.textContent = text;
+      row.appendChild(cell);
+    });
+    body.appendChild(row);
+  });
+  table.appendChild(body);
+  box.appendChild(table);
+  const since = Object.keys(days).sort()[0];
+  const note = document.createElement("p");
+  note.className = "muted";
+  note.textContent = since ? `從 ${since.slice(5).replace("-", "/")} 開始記錄。數字是大概值。` : "還沒有紀錄。";
+  box.appendChild(note);
+}
 
 // ---------- 記住的聯絡人 (V3.1.2) ----------
 
