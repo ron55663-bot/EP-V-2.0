@@ -1,4 +1,4 @@
-const APP_VERSION = "V3.1.6";
+const APP_VERSION = "V3.1.7";
 const APP_STORAGE_KEY = "line-schedule-tool-state-v1";
 const RELEASE_STORAGE_KEY = "line-schedule-tool-seen-release";
 const MOCK_COLLAB_STORAGE_KEY = "line-schedule-tool-mock-collaboration-v1";
@@ -9,6 +9,7 @@ const SHARE_MESSAGE_PREFIX = "點我繼續編輯行程";
 const SHARE_FAILED_MESSAGE = "分享連結建立失敗，這次沒有分享出去。請稍後再按一次「分享排程」。";
 const PRODUCTION_HOSTNAME = "dazzling-croquembouche-edae63.netlify.app";
 const RELEASE_NOTES = [
+  "🛠 修正手機上「版本更新」視窗太長、卡住按不到關閉；點視窗外面也可以關掉。",
   "📅 點日期欄任何地方都會跳出日曆；上次選的日期已經過了的話，打開時會自動換回這週再匯入。",
   "📊 說明頁新增匿名使用統計：只算打開和匯入的次數、手機或電腦，不記名字或行程內容。",
   "🚚 EX5（以及所有 EX 開頭的大機器）會自動判斷為物流貨運。",
@@ -267,6 +268,17 @@ function startAfterLogin() {
 releaseConfirmBtn.addEventListener("click", closeReleaseNotes);
 releaseCloseBtn.addEventListener("click", closeReleaseNotes);
 releaseDialog.addEventListener("close", markReleaseSeen);
+// 點對話框外面的暗色區域也能關掉，避免在手機上卡住。
+[releaseDialog, document.getElementById("syncDialog"), document.getElementById("mergeDialog")].forEach((dialog) => {
+  dialog?.addEventListener("click", (event) => {
+    if (event.target !== dialog) return;
+    const rect = dialog.getBoundingClientRect();
+    const inside = event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom;
+    if (inside) return;
+    if (typeof dialog.close === "function") dialog.close();
+    else dialog.removeAttribute("open");
+  });
+});
 messageFormatSelect.addEventListener("change", () => {
   saveAppState();
   markCollaborationDirty();
@@ -290,7 +302,8 @@ function showReleaseNotesOnce() {
 
   releaseVersion.textContent = APP_VERSION;
   releaseNotesList.innerHTML = "";
-  RELEASE_NOTES.forEach((note) => {
+  // 只列最新幾項，清單太長在手機上會超出螢幕、按不到關閉。
+  RELEASE_NOTES.slice(0, 5).forEach((note) => {
     const item = document.createElement("li");
     item.textContent = note;
     releaseNotesList.appendChild(item);
