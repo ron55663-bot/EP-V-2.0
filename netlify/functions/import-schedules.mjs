@@ -17,7 +17,7 @@ export async function handler(event, context) {
 
   const range = parseRequestedRange(event.queryStringParameters || {});
   if (!range) {
-    return jsonResponse(400, { error: "日期範圍無效，最多可選擇 10 日。" });
+    return jsonResponse(400, { error: "日期範圍無效，最多可選擇 15 日。" });
   }
 
   try {
@@ -110,7 +110,7 @@ function parseRequestedRange(parameters) {
   const end = parseIsoDate(parameters.end);
   if (!start || !end || end < start) return null;
   const days = Math.round((end - start) / 86400000) + 1;
-  return days > 0 && days <= 10
+  return days > 0 && days <= 15
     ? { start: parameters.start, end: parameters.end, startDate: start, endDate: end }
     : null;
 }

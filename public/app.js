@@ -1,4 +1,4 @@
-const APP_VERSION = "V3.1.7";
+const APP_VERSION = "V3.1.8";
 const APP_STORAGE_KEY = "line-schedule-tool-state-v1";
 const RELEASE_STORAGE_KEY = "line-schedule-tool-seen-release";
 const MOCK_COLLAB_STORAGE_KEY = "line-schedule-tool-mock-collaboration-v1";
@@ -9,6 +9,7 @@ const SHARE_MESSAGE_PREFIX = "點我繼續編輯行程";
 const SHARE_FAILED_MESSAGE = "分享連結建立失敗，這次沒有分享出去。請稍後再按一次「分享排程」。";
 const PRODUCTION_HOSTNAME = "dazzling-croquembouche-edae63.netlify.app";
 const RELEASE_NOTES = [
+  "🧧 日期範圍最多可以選 15 天（過年可以一次排完）；國定假日會標在日期旁，LINE 訊息也會寫上，例如「<<12/25五>> 行憲紀念日」。",
   "🛠 修正第一次使用教學和「版本更新」視窗可能跑到畫面外、整個畫面卡住點不動的問題；點暗色區域也能繼續或關掉。",
   "📅 點日期欄任何地方都會跳出日曆；上次選的日期已經過了的話，打開時會自動換回這週再匯入。",
   "📊 說明頁新增匿名使用統計：只算打開和匯入的次數、手機或電腦，不記名字或行程內容。",
@@ -42,6 +43,47 @@ const CARGO_CODES = [
   "EX1", "EX2", "EX3", "EX4", "EX5", "E1", "E2", "E3", "E4",
   "ICE-H", "ICE-H2", "ICE-H-2", "ICE-H-3", "WMC-1", "WMC-2"
 ];
+
+// 國定假日與補假（行政院人事行政總處辦公日曆表）。每年公布新年度日曆後補上下一年。
+// 115 年（2026）12 月起、116 年（2027）全年。
+const HOLIDAYS = {
+  "2026-12-25": "行憲紀念日",
+  "2027-01-01": "開國紀念日",
+  "2027-02-04": "小年夜",
+  "2027-02-05": "除夕",
+  "2027-02-06": "大年初一",
+  "2027-02-07": "初二",
+  "2027-02-08": "初三",
+  "2027-02-09": "春節補假",
+  "2027-02-10": "春節補假",
+  "2027-02-28": "和平紀念日",
+  "2027-03-01": "和平紀念日補假",
+  "2027-04-04": "兒童節",
+  "2027-04-05": "清明節",
+  "2027-04-06": "兒童節補假",
+  "2027-04-30": "勞動節補假",
+  "2027-05-01": "勞動節",
+  "2027-06-09": "端午節",
+  "2027-09-15": "中秋節",
+  "2027-09-28": "教師節",
+  "2027-10-10": "國慶日",
+  "2027-10-11": "國慶日補假",
+  "2027-10-25": "臺灣光復節",
+  "2027-12-24": "行憲紀念日補假",
+  "2027-12-25": "行憲紀念日",
+  "2027-12-31": "開國紀念日補假"
+};
+const MAX_RANGE_DAYS = 15;
+
+function holidayNameOf(date) {
+  if (!(date instanceof Date) || Number.isNaN(date.getTime())) return "";
+  return HOLIDAYS[formatDateInput(date)] || "";
+}
+
+// 行程日期（例如 "12/25"）在目前日期範圍裡對應的假日名稱。
+function holidayForLabel(label) {
+  return holidayNameOf(resolveScheduleDate(label, getSelectedDateRange()));
+}
 
 const OFFICE_DESTINATIONS = new Set(["北辦", "中辦", "南辦", "高辦", "未辨識"]);
 // 醫院資訊表單的窗口（匯入時由後端帶回）：行程沒有聯絡人時用來補上。
@@ -1081,8 +1123,13 @@ function renderPhoneList() {
     if (active) button.classList.add("active");
     if (hasSchedule.has(label)) button.classList.add("has");
     if (date.getDay() === 0 || date.getDay() === 6) button.classList.add("weekend");
+    const holiday = holidayNameOf(date);
+    if (holiday) {
+      button.classList.add("holiday");
+      button.title = holiday;
+    }
     button.setAttribute("aria-pressed", String(active));
-    button.setAttribute("aria-label", `${label}（${weekdays[date.getDay()]}）${hasSchedule.has(label) ? "有行程" : "沒有行程"}`);
+    button.setAttribute("aria-label", `${label}（${weekdays[date.getDay()]}）${holiday ? ` ${holiday}` : ""}${hasSchedule.has(label) ? "有行程" : "沒有行程"}`);
     const w = document.createElement("span");
     w.className = "w";
     w.textContent = weekdays[date.getDay()];
@@ -1167,7 +1214,8 @@ document.querySelectorAll("#phoneOrderSeg [data-order]").forEach((button) => {
       if (!dayIndexes.length) return;
       const title = document.createElement("h3");
       title.className = "phone-day-title";
-      title.textContent = `${labels[i]}（${weekdays[date.getDay()]}）· ${dayIndexes.length} 筆`;
+      const holiday = holidayNameOf(date);
+      title.textContent = `${labels[i]}（${weekdays[date.getDay()]}）${holiday ? ` ${holiday}` : ""} · ${dayIndexes.length} 筆`;
       phoneList.appendChild(title);
       appendItems(dayIndexes);
       shown += dayIndexes.length;
@@ -1758,7 +1806,7 @@ function updateDateRangeLimits() {
   const start = parseDateInput(rangeStartInput.value);
   if (!start) return;
 
-  const latestEnd = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 9);
+  const latestEnd = new Date(start.getFullYear(), start.getMonth(), start.getDate() + MAX_RANGE_DAYS - 1);
   rangeEndInput.min = formatDateInput(start);
   rangeEndInput.max = formatDateInput(latestEnd);
 
@@ -1772,7 +1820,7 @@ function getSelectedDateRange() {
   const end = parseDateInput(rangeEndInput.value);
   if (!start || !end || end < start) return null;
   const days = Math.round((end - start) / 86400000) + 1;
-  return days <= 10 ? { start, end, days } : null;
+  return days <= MAX_RANGE_DAYS ? { start, end, days } : null;
 }
 
 function getSchedulesForSelectedRange() {
@@ -1831,7 +1879,7 @@ function renderOutputs() {
 async function importFromGoogleSheet(options = {}) {
   const range = getSelectedDateRange();
   if (!range) {
-    setImportStatus("日期範圍最多只能選擇 10 日。", true);
+    setImportStatus(`日期範圍最多只能選擇 ${MAX_RANGE_DAYS} 日。`, true);
     return;
   }
   if (location.protocol === "file:") {
@@ -3057,7 +3105,8 @@ function appendGrouped(lines, items) {
     const dateLabel = messageFormatSelect.value === "traditional"
       ? formatTraditionalDateWithWeekday(date)
       : formatDateWithWeekday(date);
-    lines.push(`<<${dateLabel}>>`);
+    const holiday = holidayForLabel(date);
+    lines.push(`<<${dateLabel}>>${holiday ? ` ${holiday}` : ""}`);
     entries
       .sort(compareMessageEntry)
       .forEach(({ item }, index) => {
@@ -4060,7 +4109,8 @@ function createDayDivider(date) {
   cell.colSpan = 12;
   const resolved = resolveScheduleDate(date, getSelectedDateRange());
   const weekdays = ["日", "一", "二", "三", "四", "五", "六"];
-  cell.textContent = date ? `${date}${resolved ? `（${weekdays[resolved.getDay()]}）` : ""}` : "日期未填";
+  const holiday = holidayNameOf(resolved);
+  cell.textContent = date ? `${date}${resolved ? `（${weekdays[resolved.getDay()]}）` : ""}${holiday ? `　${holiday}` : ""}` : "日期未填";
   row.appendChild(cell);
   return row;
 }

@@ -172,7 +172,8 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .place-fix label { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
 
 /* Phone list */
-.day-strip { display: grid; grid-template-columns: repeat(var(--days, 7), minmax(0, 1fr)); text-align: center; overflow-x: auto; }
+.day-strip { display: grid; grid-template-columns: repeat(var(--days, 7), minmax(40px, 1fr)); text-align: center; overflow-x: auto; }
+.day-btn.holiday .n, .day-btn.holiday .w { color: #c0392b; }
 .day-btn { border: 0; background: transparent; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 2px 0; cursor: pointer; }
 .day-btn .w { font-size: 11px; color: var(--faint); }
 .day-btn .n { font-family: "Manrope", sans-serif; font-size: 15px; width: 32px; height: 32px; line-height: 32px; border-radius: 50%; }
