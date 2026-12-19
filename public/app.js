@@ -1,4 +1,4 @@
-const APP_VERSION = "V3.1.5";
+const APP_VERSION = "V3.1.6";
 const APP_STORAGE_KEY = "line-schedule-tool-state-v1";
 const RELEASE_STORAGE_KEY = "line-schedule-tool-seen-release";
 const MOCK_COLLAB_STORAGE_KEY = "line-schedule-tool-mock-collaboration-v1";
@@ -9,6 +9,7 @@ const SHARE_MESSAGE_PREFIX = "點我繼續編輯行程";
 const SHARE_FAILED_MESSAGE = "分享連結建立失敗，這次沒有分享出去。請稍後再按一次「分享排程」。";
 const PRODUCTION_HOSTNAME = "dazzling-croquembouche-edae63.netlify.app";
 const RELEASE_NOTES = [
+  "📅 點日期欄任何地方都會跳出日曆；上次選的日期已經過了的話，打開時會自動換回這週再匯入。",
   "📊 說明頁新增匿名使用統計：只算打開和匯入的次數、手機或電腦，不記名字或行程內容。",
   "🚚 EX5（以及所有 EX 開頭的大機器）會自動判斷為物流貨運。",
   "📱 手機版行程列表右側直接顯示聯絡人和電話，點電話就能直接撥打。",
@@ -374,6 +375,17 @@ rangeEndInput.addEventListener("change", () => {
   renderTable();
   renderOutputs();
   renderTracker({ keepSelection: true });
+});
+
+// 點日期欄任何地方都打開日曆（Windows 的 Chrome 預設只有點右邊的小日曆圖示才會開）。
+[rangeStartInput, rangeEndInput].forEach((input) => {
+  input.addEventListener("click", () => {
+    try {
+      input.showPicker?.();
+    } catch {
+      // 少數瀏覽器不允許，維持原本的輸入方式。
+    }
+  });
 });
 
 sheetImportBtn.addEventListener("click", () => {
@@ -3787,6 +3799,11 @@ function runAutoImport() {
   if (localEditsStillCurrent) {
     setImportStatus("已保留上次的編輯內容，未自動匯入。需要試算表最新資料時，請按「從試算表匯入」。");
   } else {
+    // 上次選的日期已經過了（例如還停在 11 月）：改回這週再匯入，不然每次打開都看到舊資料。
+    if (rangeEndInput.value && rangeEndInput.value < formatDateInput(new Date())) {
+      setDefaultDateRange();
+      saveAppState();
+    }
     importFromGoogleSheet({ auto: true });
   }
 }
