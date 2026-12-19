@@ -68,9 +68,10 @@ test("extract merged results within range and skip #N/A rows", () => {
   assert.equal(records[0].date, "12/1");
 });
 
-test("date range limited to 10 days", () => {
-  assert.ok(parseRequestedRange({ start: "2026-12-01", end: "2026-12-10" }));
-  assert.equal(parseRequestedRange({ start: "2026-12-01", end: "2026-12-11" }), null);
+test("date range limited to 15 days (also across the year)", () => {
+  assert.ok(parseRequestedRange({ start: "2026-12-01", end: "2026-12-15" }));
+  assert.equal(parseRequestedRange({ start: "2026-12-01", end: "2026-12-16" }), null);
+  assert.ok(parseRequestedRange({ start: "2026-12-20", end: "2027-01-03" }));
 });
 
 test("extractHospitalContacts reads 醫院 / 窗口人員 / 人員電話 and keeps rows without the formula column", () => {
