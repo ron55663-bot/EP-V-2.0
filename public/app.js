@@ -9,7 +9,7 @@ const SHARE_MESSAGE_PREFIX = "點我繼續編輯行程";
 const SHARE_FAILED_MESSAGE = "分享連結建立失敗，這次沒有分享出去。請稍後再按一次「分享排程」。";
 const PRODUCTION_HOSTNAME = "dazzling-croquembouche-edae63.netlify.app";
 const RELEASE_NOTES = [
-  "🛠 修正手機上「版本更新」視窗太長、卡住按不到關閉；點視窗外面也可以關掉。",
+  "🛠 修正第一次使用教學和「版本更新」視窗可能跑到畫面外、整個畫面卡住點不動的問題；點暗色區域也能繼續或關掉。",
   "📅 點日期欄任何地方都會跳出日曆；上次選的日期已經過了的話，打開時會自動換回這週再匯入。",
   "📊 說明頁新增匿名使用統計：只算打開和匯入的次數、手機或電腦，不記名字或行程內容。",
   "🚚 EX5（以及所有 EX 開頭的大機器）會自動判斷為物流貨運。",
@@ -3759,21 +3759,33 @@ function nextTourStep() {
     return;
   }
   const step = steps[tourIndex];
-  tourTarget = step.element;
+  // 表格的 tbody 畫不出外框和暗色遮罩，改框整個表格。
+  tourTarget = step.element.tagName === "TBODY" ? (step.element.closest(".table-wrap") || step.element.closest("table")) : step.element;
   tourTarget.classList.add("tour-target");
-  tourTarget.scrollIntoView?.({ block: "center" });
+  tourTarget.scrollIntoView?.({ block: tourTarget.offsetHeight > window.innerHeight * 0.6 ? "start" : "center", inline: "nearest" });
   document.getElementById("tourStep").textContent = `${tourIndex + 1} / ${steps.length}`;
   document.getElementById("tourTitle").textContent = step.title;
   document.getElementById("tourText").textContent = step.text;
   document.getElementById("tourNextBtn").textContent = tourIndex === steps.length - 1 ? "開始使用" : "下一步";
   const card = document.getElementById("tourCard");
   card.hidden = false;
-  const rect = tourTarget.getBoundingClientRect?.() || { top: 0, bottom: 0, left: 0 };
-  const below = rect.bottom + 16;
-  const fitsBelow = below + 220 < window.innerHeight;
-  card.style.top = fitsBelow ? `${below}px` : "";
-  card.style.bottom = fitsBelow ? "" : `${Math.max(16, window.innerHeight - rect.top + 16)}px`;
-  card.style.left = `${Math.min(Math.max(20, rect.left), Math.max(20, window.innerWidth - 380))}px`;
+  placeTourCard(card);
+}
+
+// 說明卡一定要在畫面內：放在目標下面或上面；目標太高（整個行程表）就固定在畫面底部。
+function placeTourCard(card) {
+  const rect = tourTarget?.getBoundingClientRect?.() || { top: 0, bottom: 0, left: 0, height: 0 };
+  const cardHeight = card.offsetHeight || 220;
+  const margin = 16;
+  let top;
+  if (rect.bottom + margin + cardHeight <= window.innerHeight - margin) top = rect.bottom + margin;
+  else if (rect.top - margin - cardHeight >= margin) top = rect.top - margin - cardHeight;
+  else top = window.innerHeight - cardHeight - margin;
+  top = Math.min(Math.max(margin, top), Math.max(margin, window.innerHeight - cardHeight - margin));
+  card.style.bottom = "";
+  card.style.top = `${Math.round(top)}px`;
+  const cardWidth = card.offsetWidth || 360;
+  card.style.left = `${Math.round(Math.min(Math.max(20, rect.left), Math.max(20, window.innerWidth - cardWidth - 20)))}px`;
 }
 
 function endTour() {
@@ -3789,6 +3801,15 @@ function endTour() {
 }
 
 document.getElementById("tourNextBtn").addEventListener("click", nextTourStep);
+// 點暗色區域就到下一步，按 Esc 結束教學，不會卡住整個畫面。
+document.getElementById("tourOverlay").addEventListener("click", nextTourStep);
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !document.getElementById("tourOverlay").hidden) endTour();
+});
+window.addEventListener("resize", () => {
+  const card = document.getElementById("tourCard");
+  if (!card.hidden && tourTarget) placeTourCard(card);
+});
 document.getElementById("tourSkipBtn").addEventListener("click", endTour);
 document.getElementById("tourStartBtn").addEventListener("click", startTour);
 
