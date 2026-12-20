@@ -9,7 +9,7 @@ const SHARE_MESSAGE_PREFIX = "點我繼續編輯行程";
 const SHARE_FAILED_MESSAGE = "分享連結建立失敗，這次沒有分享出去。請稍後再按一次「分享排程」。";
 const PRODUCTION_HOSTNAME = "dazzling-croquembouche-edae63.netlify.app";
 const RELEASE_NOTES = [
-  "🌙 取回後隔天才送達的行程（表單備註寫「12/22 0750送達」）會一起顯示取回和送達時間，例如「奇美（1800取回） 至 屏榮（12/22 0750送達）」。",
+  "🌙 取回後隔天才送達的行程（表單備註寫「12/22 0750送達」）會一起顯示取回和送達時間，隔天送達用橘色標出，例如「奇美（1800取回） 至 屏榮（⚠️12/22 0750送達）」。",
   "🧧 日期範圍最多可以選 15 天（過年可以一次排完）；國定假日會標在日期旁，LINE 訊息也會寫上，例如「<<12/25五>> 行憲紀念日」。",
   "🛠 修正第一次使用教學和「版本更新」視窗可能跑到畫面外、整個畫面卡住點不動的問題；點暗色區域也能繼續或關掉。",
   "📅 點日期欄任何地方都會跳出日曆；上次選的日期已經過了的話，打開時會自動換回這週再匯入。",
@@ -937,6 +937,13 @@ function bindScheduleFields(root, index, readOnly) {
   root.querySelectorAll("[data-field]").forEach((field) => {
     field.value = schedule[field.dataset.field] || "";
     field.disabled = readOnly;
+    // 隔天才送達的備註（12/22 07:50 送達）用橘色標出來。
+    if (field.dataset.field === "note") {
+      const markArrival = () => field.classList.toggle("arrival-note",
+        schedules[index]?.action === "取回" && ARRIVAL_NOTE_PATTERN.test(field.value.trim()));
+      markArrival();
+      field.addEventListener("input", markArrival);
+    }
     field.addEventListener("input", () => {
       schedules[index][field.dataset.field] = field.value;
       if (field.dataset.field === "from" || field.dataset.field === "to") {
@@ -1292,8 +1299,13 @@ function createPhoneItem(index) {
   const code = document.createElement("span");
   code.className = "code";
   const arrivalMatch = schedule.action === "取回" ? String(schedule.note || "").match(ARRIVAL_NOTE_PATTERN) : null;
-  code.textContent = (schedule.instruments || "儀器未填") +
-    (arrivalMatch ? ` · ${arrivalMatch[1]} ${arrivalMatch[2].padStart(2, "0")}:${arrivalMatch[3]} 送達` : "");
+  code.textContent = schedule.instruments || "儀器未填";
+  if (arrivalMatch) {
+    const chip = document.createElement("span");
+    chip.className = "arrival-chip";
+    chip.textContent = `${arrivalMatch[1]} ${arrivalMatch[2].padStart(2, "0")}:${arrivalMatch[3]} 送達`;
+    code.append(" ", chip);
+  }
   body.append(top, code);
   row.append(tag, body);
   // 右側：聯絡人和電話（沒有聯絡人時顯示「業務」）；電話點了直接撥打。
@@ -3206,7 +3218,7 @@ function formatTraditionalSchedule(item) {
   const route = item.delivery === "ship"
     ? `${from} 寄送 ${item.to}`
     : item.action === "取回"
-    ? `${from}${suffix} 至 ${item.to}${arrival ? `（${arrival.date} ${arrival.time}送達）` : ""}`
+    ? `${from}${suffix} 至 ${item.to}${arrival ? `（⚠️${arrival.date} ${arrival.time}送達）` : ""}`
     : `${from} 至 ${item.to}${suffix}`;
   const lines = [
     `${warning}${route}`,
@@ -3226,7 +3238,7 @@ function formatModernSchedule(item) {
   const route = item.delivery === "ship"
     ? `${from} 寄送 ${item.to}`
     : item.action === "取回"
-    ? `${from}${suffix} 至 ${item.to}${arrival ? `（${arrival.date} ${arrival.time.slice(0, 2)}:${arrival.time.slice(2)} 送達）` : ""}`
+    ? `${from}${suffix} 至 ${item.to}${arrival ? `（⚠️${arrival.date} ${arrival.time.slice(0, 2)}:${arrival.time.slice(2)} 送達）` : ""}`
     : `${from} 至 ${item.to}${suffix}`;
   const lines = [
     `${warning}📍 ${route}`,
