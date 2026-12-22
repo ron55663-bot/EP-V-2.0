@@ -444,3 +444,7 @@ body.logged-out .app-shell { visibility: hidden; }
 .hint-button:hover, .hint-button:focus-visible { filter: brightness(0.97); }
 .hint-button strong { margin-right: 8px; padding: 2px 8px; border-radius: 999px; background: var(--brand); color: #fff; font-size: 12px; font-weight: 700; }
 .hint-action { display: inline-block; margin-left: 8px; padding: 1px 10px; border-radius: 999px; border: 1px solid var(--brand); color: var(--brand-dark); font-size: 12px; font-weight: 700; white-space: nowrap; }
+
+/* 取回後隔天才送達（V3.1.9） */
+input.arrival-note { background: #fdf1e2; border-color: #e8932f; color: #8a4a08; font-weight: 700; }
+.arrival-chip { display: inline-block; margin-left: 2px; padding: 1px 8px; border-radius: 999px; background: #fdf1e2; border: 1px solid #e8932f; color: #8a4a08; font-weight: 700; font-size: 12px; white-space: nowrap; }

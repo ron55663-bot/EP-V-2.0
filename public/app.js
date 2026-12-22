@@ -1,4 +1,4 @@
-const APP_VERSION = "V3.1.8";
+const APP_VERSION = "V3.1.9";
 const APP_STORAGE_KEY = "line-schedule-tool-state-v1";
 const RELEASE_STORAGE_KEY = "line-schedule-tool-seen-release";
 const MOCK_COLLAB_STORAGE_KEY = "line-schedule-tool-mock-collaboration-v1";
@@ -9,6 +9,7 @@ const SHARE_MESSAGE_PREFIX = "點我繼續編輯行程";
 const SHARE_FAILED_MESSAGE = "分享連結建立失敗，這次沒有分享出去。請稍後再按一次「分享排程」。";
 const PRODUCTION_HOSTNAME = "dazzling-croquembouche-edae63.netlify.app";
 const RELEASE_NOTES = [
+  "🌙 取回後隔天才送達的行程（表單備註寫「12/22 0750送達」）會一起顯示取回和送達時間，隔天送達用橘色標出，例如「奇美（1800取回） 至 屏榮（⚠️12/22 0750送達）」。",
   "🧧 日期範圍最多可以選 15 天（過年可以一次排完）；國定假日會標在日期旁，LINE 訊息也會寫上，例如「<<12/25五>> 行憲紀念日」。",
   "🛠 修正第一次使用教學和「版本更新」視窗可能跑到畫面外、整個畫面卡住點不動的問題；點暗色區域也能繼續或關掉。",
   "📅 點日期欄任何地方都會跳出日曆；上次選的日期已經過了的話，打開時會自動換回這週再匯入。",
@@ -595,7 +596,22 @@ function hasScheduleSourceSignal(text) {
   return /至|送達|抵達|到達|取回|隔日送達|聯絡人_|儀器_/u.test(String(text || ""));
 }
 
+// 取回後隔天才送達：表單「其他備註」寫「12/22 0750送達」，輸出檔會黏在取回時間後面，
+// 例如「奇美至屏榮取回180012/22 0750送達」。拆成：取回 18:00，備註「12/22 07:50 送達」。
+const ARRIVAL_NOTE_PATTERN = /^(\d{1,2}\/\d{1,2})\s*(\d{1,2}):?(\d{2})\s*送達/;
+
+function extractArrival(line) {
+  const match = String(line || "").match(/(\d{1,2}\/\d{1,2})\s*(\d{1,2}):?(\d{2})\s*(?:送達|抵達|到達)\s*"*\s*$/);
+  if (!match || !/取回/.test(line.slice(0, match.index))) return { line, arrival: "" };
+  return {
+    line: line.slice(0, match.index),
+    arrival: `${match[1]} ${match[2].padStart(2, "0")}:${match[3]} 送達`
+  };
+}
+
 function parseRoute(line) {
+  const arrivalInfo = extractArrival(line);
+  line = arrivalInfo.line;
   let clean = line.replace(/\s+/g, "").replace(/^"+|"+$/g, "");
   const noteInfo = extractRouteNote(clean);
   clean = noteInfo.routeText;
@@ -632,7 +648,7 @@ function parseRoute(line) {
     from: from || "未辨識",
     to: to || "未辨識",
     time,
-    note: noteInfo.note,
+    note: [arrivalInfo.arrival, noteInfo.note].filter(Boolean).join(" "),
     shipping: isShipping,
     action,
     missingOrigin: separatorIndex === 0,
@@ -921,6 +937,13 @@ function bindScheduleFields(root, index, readOnly) {
   root.querySelectorAll("[data-field]").forEach((field) => {
     field.value = schedule[field.dataset.field] || "";
     field.disabled = readOnly;
+    // 隔天才送達的備註（12/22 07:50 送達）用橘色標出來。
+    if (field.dataset.field === "note") {
+      const markArrival = () => field.classList.toggle("arrival-note",
+        schedules[index]?.action === "取回" && ARRIVAL_NOTE_PATTERN.test(field.value.trim()));
+      markArrival();
+      field.addEventListener("input", markArrival);
+    }
     field.addEventListener("input", () => {
       schedules[index][field.dataset.field] = field.value;
       if (field.dataset.field === "from" || field.dataset.field === "to") {
@@ -1275,7 +1298,14 @@ function createPhoneItem(index) {
   top.append(when, routeText);
   const code = document.createElement("span");
   code.className = "code";
+  const arrivalMatch = schedule.action === "取回" ? String(schedule.note || "").match(ARRIVAL_NOTE_PATTERN) : null;
   code.textContent = schedule.instruments || "儀器未填";
+  if (arrivalMatch) {
+    const chip = document.createElement("span");
+    chip.className = "arrival-chip";
+    chip.textContent = `${arrivalMatch[1]} ${arrivalMatch[2].padStart(2, "0")}:${arrivalMatch[3]} 送達`;
+    code.append(" ", chip);
+  }
   body.append(top, code);
   row.append(tag, body);
   // 右側：聯絡人和電話（沒有聯絡人時顯示「業務」）；電話點了直接撥打。
@@ -3167,7 +3197,19 @@ function formatSchedule(item) {
   return formatModernSchedule(item);
 }
 
+// 取回的行程備註開頭是「12/22 07:50 送達」：訊息寫成「奇美（1800取回） 至 屏榮（12/22 0750送達）」。
+function splitArrivalNote(item) {
+  const match = item.action === "取回" ? String(item.note || "").match(ARRIVAL_NOTE_PATTERN) : null;
+  if (!match) return { arrival: null, note: item.note || "" };
+  return {
+    arrival: { date: match[1], time: `${match[2].padStart(2, "0")}${match[3]}` },
+    note: String(item.note).slice(match[0].length).trim()
+  };
+}
+
 function formatTraditionalSchedule(item) {
+  const { arrival, note } = splitArrivalNote(item);
+  item = { ...item, note };
   const suffix = formatTraditionalTimeAction(item);
   const warning = scheduleNeedsReview(item) ? "❗️ " : "";
   const contact = item.contact || "業務";
@@ -3176,7 +3218,7 @@ function formatTraditionalSchedule(item) {
   const route = item.delivery === "ship"
     ? `${from} 寄送 ${item.to}`
     : item.action === "取回"
-    ? `${from}${suffix} 至 ${item.to}`
+    ? `${from}${suffix} 至 ${item.to}${arrival ? `（⚠️${arrival.date} ${arrival.time}送達）` : ""}`
     : `${from} 至 ${item.to}${suffix}`;
   const lines = [
     `${warning}${route}`,
@@ -3188,13 +3230,15 @@ function formatTraditionalSchedule(item) {
 }
 
 function formatModernSchedule(item) {
+  const { arrival, note } = splitArrivalNote(item);
+  item = { ...item, note };
   const suffix = formatTimeAction(item);
   const warning = scheduleNeedsReview(item) ? "❗️ " : "";
   const from = item.from;
   const route = item.delivery === "ship"
     ? `${from} 寄送 ${item.to}`
     : item.action === "取回"
-    ? `${from}${suffix} 至 ${item.to}`
+    ? `${from}${suffix} 至 ${item.to}${arrival ? `（⚠️${arrival.date} ${arrival.time.slice(0, 2)}:${arrival.time.slice(2)} 送達）` : ""}`
     : `${from} 至 ${item.to}${suffix}`;
   const lines = [
     `${warning}📍 ${route}`,
